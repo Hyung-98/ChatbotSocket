@@ -1,10 +1,13 @@
 import { prisma } from "@/lib/prisma";
 import { gemini, GEMINI_MODEL } from "@/lib/google";
-import type { ChatMessage, StreamResponse } from "@/lib/types";
+import type { ChatMessage, StreamResponse, AttachmentInput } from "@/lib/types";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
+import { consumeChatUsage } from "@/lib/rateLimit";
 
 export const dynamic = "force-dynamic";
+// Streaming replies (plus 503 retries) can outlast the default serverless timeout.
+export const maxDuration = 60;
 
 export async function POST(request: Request) {
   const session = await getServerSession(authOptions);
@@ -17,19 +20,26 @@ export async function POST(request: Request) {
 
   let conversationId: string;
   let message: string;
+  let regenerate = false;
+  let attachments: AttachmentInput[] = [];
 
   try {
     const body = await request.json();
     conversationId = body.conversationId;
-    message = body.message;
+    message = body.message ?? "";
+    regenerate = body.regenerate === true;
+    attachments = Array.isArray(body.attachments) ? body.attachments : [];
 
-    if (!conversationId || !message?.trim()) {
+    if (!conversationId) {
       return new Response(
-        JSON.stringify({ error: "Missing conversationId or message" }),
-        {
-          status: 400,
-          headers: { "Content-Type": "application/json" },
-        },
+        JSON.stringify({ error: "Missing conversationId" }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
+      );
+    }
+    if (!regenerate && !message?.trim()) {
+      return new Response(
+        JSON.stringify({ error: "Missing message" }),
+        { status: 400, headers: { "Content-Type": "application/json" } },
       );
     }
   } catch {
@@ -51,17 +61,67 @@ export async function POST(request: Request) {
     });
   }
 
-  const wasEmpty = conversation.messages.length === 0;
+  const usage = await consumeChatUsage(session.user.id);
+  if (!usage.ok) {
+    return new Response(JSON.stringify({ error: usage.error }), {
+      status: 429,
+      headers: { "Content-Type": "application/json" },
+    });
+  }
 
-  await prisma.message.create({
-    data: { conversationId, role: "USER", content: message.trim() },
-  });
+  // Regenerate mode: re-answer the last user message. A trailing assistant reply
+  // is replaced, but only deleted once the new reply has been generated, so a
+  // failed regenerate never loses the existing answer.
+  let replaceMessageId: string | null = null;
+  if (regenerate) {
+    const last = conversation.messages[conversation.messages.length - 1];
+    if (last?.role === "ASSISTANT") {
+      replaceMessageId = last.id;
+      conversation.messages.pop();
+    }
+    const lastUser = [...conversation.messages]
+      .reverse()
+      .find((m) => m.role === "USER");
+    message = lastUser?.content ?? "";
+    if (!message) {
+      return new Response(JSON.stringify({ error: "No user message to regenerate" }), {
+        status: 400,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+  } else {
+    const userMsg = await prisma.message.create({
+      data: {
+        conversationId,
+        role: "USER",
+        content: message.trim(),
+        ...(attachments.length > 0
+          ? {
+              attachments: {
+                create: attachments.map((a) => ({
+                  mimeType: a.mimeType,
+                  fileName: a.fileName,
+                  data: a.data,
+                  size: a.size,
+                })),
+              },
+            }
+          : {}),
+      },
+    });
+    void userMsg;
+  }
+
+  const wasEmpty = !regenerate && conversation.messages.length === 0;
 
   const chatHistory: ChatMessage[] = conversation.messages.map((m) => ({
     role: m.role === "USER" ? "user" : "assistant",
     content: m.content,
   }));
-  chatHistory.push({ role: "user", content: message.trim() });
+
+  if (!regenerate) {
+    chatHistory.push({ role: "user", content: message.trim() });
+  }
 
   const encode = (obj: StreamResponse) =>
     new TextEncoder().encode(`data: ${JSON.stringify(obj)}\n\n`);
@@ -71,29 +131,6 @@ export async function POST(request: Request) {
       let fullContent = "";
 
       try {
-        // Anthropic API 사용 예시 (주석 처리됨)
-        // const claudeStream = anthropic.messages.stream({
-        //   model: CLAUDE_MODEL,
-        //   max_tokens: DEFAULT_MAX_TOKENS,
-        //   ...(conversation.systemPrompt
-        //     ? { system: conversation.systemPrompt }
-        //     : {}),
-        //   messages: chatHistory,
-        // });
-
-        // for await (const chunk of claudeStream) {
-        //   if (
-        //     chunk.type === "content_block_delta" &&
-        //     chunk.delta.type === "text_delta"
-        //   ) {
-        //     fullContent += chunk.delta.text;
-        //     controller.enqueue(
-        //       encode({ type: "content", content: chunk.delta.text }),
-        //     );
-        //   }
-        // }
-
-        // Prisma에서 가져온 대화 기록을 Gemini API에 맞는 형식으로 변환
         const geminiHistory = chatHistory.slice(0, -1).map((m) => ({
           role: m.role === "user" ? "user" : "model",
           parts: [{ text: m.content }],
@@ -109,8 +146,23 @@ export async function POST(request: Request) {
           history: geminiHistory,
         });
 
+        // Build multimodal message parts
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const messageParts: any[] = [{ text: message.trim() }];
+        for (const att of attachments) {
+          if (att.mimeType.startsWith("image/")) {
+            messageParts.push({ inlineData: { mimeType: att.mimeType, data: att.data } });
+          } else if (att.mimeType === "text/plain") {
+            messageParts.push({
+              text: `\n\n[첨부 파일: ${att.fileName}]\n${Buffer.from(att.data, "base64").toString("utf-8")}`,
+            });
+          }
+        }
+
         const geminiResponse = await sendWithRetry(() =>
-          chat.sendMessageStream({ message: message.trim() })
+          chat.sendMessageStream({
+            message: attachments.length > 0 ? messageParts : message.trim(),
+          })
         );
 
         for await (const chunk of geminiResponse) {
@@ -121,9 +173,14 @@ export async function POST(request: Request) {
           }
         }
 
-        await prisma.message.create({
-          data: { conversationId, role: "ASSISTANT", content: fullContent },
-        });
+        await prisma.$transaction([
+          ...(replaceMessageId
+            ? [prisma.message.deleteMany({ where: { id: replaceMessageId } })]
+            : []),
+          prisma.message.create({
+            data: { conversationId, role: "ASSISTANT", content: fullContent },
+          }),
+        ]);
 
         await prisma.conversation.update({
           where: { id: conversationId },

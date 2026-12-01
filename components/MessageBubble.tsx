@@ -3,6 +3,7 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeHighlight from "rehype-highlight";
+import { FileText } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Message } from "@/lib/types";
 
@@ -32,6 +33,30 @@ export function MessageBubble({
             : "bg-[var(--bg-surface-alt)] rounded-tl-sm text-foreground",
         )}
       >
+        {/* Attachment previews (user messages only) */}
+        {isUser && message.attachments && message.attachments.length > 0 && (
+          <div className="flex flex-wrap gap-2 mb-2">
+            {message.attachments.map((att) => (
+              att.mimeType.startsWith("image/") ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  key={att.id}
+                  src={`data:${att.mimeType};base64,${att.data}`}
+                  alt={att.fileName}
+                  className="max-h-48 max-w-full rounded-xl object-contain"
+                />
+              ) : (
+                <div
+                  key={att.id}
+                  className="flex items-center gap-1.5 px-3 py-1.5 bg-[var(--bg-surface-alt)] rounded-lg text-xs text-foreground/70"
+                >
+                  <FileText size={14} />
+                  {att.fileName}
+                </div>
+              )
+            ))}
+          </div>
+        )}
         {isUser ? (
           <p className="whitespace-pre-wrap break-words">{content}</p>
         ) : (

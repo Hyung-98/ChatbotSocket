@@ -19,7 +19,10 @@ export async function GET(_request: Request, context: Params) {
     const conversation = await prisma.conversation.findUniqueOrThrow({
       where: { id, userId: session.user.id },
       include: {
-        messages: { orderBy: { createdAt: 'asc' } },
+        messages: {
+          orderBy: { createdAt: 'asc' },
+          include: { attachments: true },
+        },
       },
     });
     return NextResponse.json(conversation);

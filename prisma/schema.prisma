@@ -19,8 +19,20 @@ model User {
   accounts      Account[]
   sessions      Session[]
   conversations Conversation[]
+  chatUsages    ChatUsage[]
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
+}
+
+// One row per model call (send or regenerate); used for rolling 24h rate limits.
+model ChatUsage {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
 }
 
 model Account {
@@ -81,10 +93,24 @@ model Message {
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   role           Role
   content        String       @db.Text
+  attachments    Attachment[]
   createdAt      DateTime     @default(now())
 
   @@index([conversationId])
   @@index([createdAt])
+}
+
+model Attachment {
+  id        String   @id @default(cuid())
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  mimeType  String
+  fileName  String
+  data      String   @db.Text
+  size      Int
+  createdAt DateTime @default(now())
+
+  @@index([messageId])
 }
 
 enum Role {

@@ -12,16 +12,14 @@
   --accent: #2D2A24;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #1C1A17;
-    --foreground: #EDE9E0;
-    --bg-surface: #252320;
-    --bg-surface-alt: #2E2B27;
-    --border-subtle: #3A3630;
-    --text-muted: #7A7570;
-    --accent: #EDE9E0;
-  }
+.dark {
+  --background: #1C1A17;
+  --foreground: #EDE9E0;
+  --bg-surface: #252320;
+  --bg-surface-alt: #2E2B27;
+  --border-subtle: #3A3630;
+  --text-muted: #7A7570;
+  --accent: #EDE9E0;
 }
 
 body {

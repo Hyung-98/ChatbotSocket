@@ -40,9 +40,9 @@ export function SystemPromptModal({ conversationId, currentPrompt, onSave, onClo
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
       onClick={handleBackdropClick}
     >
-      <div className="bg-background rounded-2xl shadow-xl w-full max-w-lg mx-4 p-6 space-y-4">
-        <h2 className="text-lg font-semibold">시스템 프롬프트</h2>
-        <p className="text-sm text-gray-500">
+      <div className="bg-background rounded-2xl shadow-xl w-full max-w-lg mx-4 p-6 space-y-4 border border-[var(--border-subtle)]">
+        <h2 className="text-lg font-semibold text-foreground">시스템 프롬프트</h2>
+        <p className="text-sm text-muted">
           AI의 역할과 행동 방식을 설정합니다. 비워두면 기본 동작을 사용합니다.
         </p>
         <textarea
@@ -51,22 +51,23 @@ export function SystemPromptModal({ conversationId, currentPrompt, onSave, onClo
           rows={6}
           placeholder="예: 당신은 친절한 한국어 선생님입니다. 모든 답변은 한국어로 해주세요."
           className={cn(
-            'w-full resize-none rounded-xl border border-gray-300 dark:border-gray-600',
-            'bg-white dark:bg-gray-900 px-4 py-3 text-sm',
-            'focus:outline-none focus:ring-2 focus:ring-blue-500'
+            'w-full resize-none rounded-xl px-4 py-3 text-sm',
+            'bg-[var(--bg-surface)] border border-[var(--border-subtle)]',
+            'text-foreground placeholder:text-muted',
+            'focus:outline-none focus:ring-2 focus:ring-accent/30'
           )}
         />
         <div className="flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="rounded-lg px-4 py-2 text-sm text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+            className="rounded-lg px-4 py-2 text-sm text-muted hover:bg-[var(--bg-surface-alt)] transition-colors"
           >
             취소
           </button>
           <button
             onClick={handleSave}
             disabled={saving}
-            className="rounded-lg px-4 py-2 text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition-colors"
+            className="rounded-lg px-4 py-2 text-sm font-medium bg-accent text-[var(--bg-surface)] hover:opacity-90 disabled:opacity-50 transition-opacity"
           >
             {saving ? '저장 중...' : '저장'}
           </button>

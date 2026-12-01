@@ -1,9 +1,27 @@
 export type MessageRole = 'USER' | 'ASSISTANT' | 'SYSTEM';
 
+export interface Attachment {
+  id: string;
+  messageId: string;
+  mimeType: string;
+  fileName: string;
+  data: string;
+  size: number;
+  createdAt: Date | string;
+}
+
+export interface AttachmentInput {
+  mimeType: string;
+  fileName: string;
+  data: string;
+  size: number;
+}
+
 export interface Message {
   id: string;
   role: MessageRole;
   content: string;
+  attachments?: Attachment[];
   createdAt: Date | string;
 }
 

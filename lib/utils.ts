@@ -1,8 +1,34 @@
 import { type ClassValue, clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import type { Conversation, Message } from '@/lib/types';
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
+}
+
+export function conversationToMarkdown(conversation: Conversation, messages: Message[]): string {
+  const lines = [
+    `# ${conversation.title}`,
+    `*내보낸 시각: ${new Date().toLocaleString('ko-KR')}*`,
+    '',
+  ];
+  for (const msg of messages) {
+    const role = msg.role === 'USER' ? '**나**' : '**AI**';
+    lines.push(`${role}:`, '', msg.content, '');
+  }
+  return lines.join('\n');
+}
+
+export function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      resolve(result.split(',')[1]);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
 }
 
 export function formatDate(date: Date): string {
