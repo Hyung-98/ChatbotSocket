@@ -27,12 +27,22 @@ model User {
   @@index([isGuest, createdAt])
 }
 
-// One row per model call (send or regenerate); used for rolling 24h rate limits.
+// One row per model call (send or regenerate). Used for rolling 24h rate limits and,
+// once the call finishes, holds its metrics for the /stats dashboard.
 model ChatUsage {
-  id        String   @id @default(cuid())
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now())
+  kind         String   @default("chat") // chat | regenerate
+  model        String?
+  status       String   @default("pending") // pending | success | error | unknown (rows from before metrics)
+  errorCode    String? // UNAVAILABLE | QUOTA_EXCEEDED | CLIENT_ABORTED | INTERNAL
+  inputTokens  Int?
+  outputTokens Int? // response + reasoning tokens
+  ttftMs       Int? // request received -> first token sent
+  durationMs   Int? // request received -> stream finished
+  retries      Int      @default(0)
 
   @@index([userId, createdAt])
   @@index([createdAt])

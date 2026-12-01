@@ -2,7 +2,8 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { signOut, useSession } from 'next-auth/react';
-import { Menu, Settings, LogOut, Sun, Moon, Download, Copy, Check } from 'lucide-react';
+import Link from 'next/link';
+import { Menu, Settings, LogOut, Sun, Moon, Download, Copy, Check, BarChart3 } from 'lucide-react';
 import type { Conversation, Message } from '@/lib/types';
 import { SystemPromptModal } from './SystemPromptModal';
 import { cn, conversationToMarkdown } from '@/lib/utils';
@@ -170,6 +171,14 @@ export function ConversationHeader({
                 {copied ? <Check size={15} /> : <Copy size={15} />}
                 클립보드에 복사
               </button>
+              <Link
+                href="/stats"
+                onClick={() => setShowAvatarMenu(false)}
+                className="w-full flex items-center gap-2.5 px-4 py-2.5 text-sm text-foreground/70 hover:bg-[var(--bg-surface-alt)] transition-colors text-left"
+              >
+                <BarChart3 size={15} />
+                운영 대시보드
+              </Link>
               <button
                 onClick={() => {
                   setShowAvatarMenu(false);

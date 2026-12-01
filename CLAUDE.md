@@ -33,7 +33,7 @@ Single Next.js 14 App Router application (no monorepo). All API logic lives in R
 
 **Key singletons:**
 - [lib/prisma.ts](lib/prisma.ts) — singleton `PrismaClient` (cached on `globalThis` to survive hot-reloads)
-- [lib/google.ts](lib/google.ts) — singleton `GoogleGenAI` client; exports `GEMINI_MODEL` (`gemini-3-flash-preview`) and `gemini` instance. Throws at module load if `GEMINI_API_KEY` is absent. This is the only model provider.
+- [lib/google.ts](lib/google.ts) — singleton `GoogleGenAI` client; exports `GEMINI_MODEL` (env `GEMINI_MODEL`, default `gemini-3.5-flash-lite`) and `gemini` instance. Throws at module load if `GEMINI_API_KEY` is absent. This is the only model provider.
 - [lib/attachments.ts](lib/attachments.ts) — attachment limits (accepted MIME types, max 5 files, 3MB total) shared by `ChatInput` and `/api/chat`; the server re-validates using the decoded size
 - [lib/auth.ts](lib/auth.ts) — NextAuth `authOptions` (Credentials, GitHub OAuth, and a `guest` Credentials provider). JWT carries `isGuest`/`guestExpiresAt`; an expired guest token drops `id`, and [middleware.ts](middleware.ts) requires `token.id`
 - [lib/guest.ts](lib/guest.ts) — creates guest users (`isGuest = true`, 24h session) and deletes guests older than 48h with their conversations (Conversation FK is SET NULL, so they are deleted explicitly)
@@ -57,7 +57,7 @@ Models in [prisma/schema.prisma](prisma/schema.prisma):
 - `Session` — active sessions
 - `VerificationToken` — email verification tokens
 
-**Other:** `Attachment` (message files, base64 in DB, cascade from `Message`), `ChatUsage` (one row per model call, for rate limiting; cascade from `User`)
+**Other:** `Attachment` (message files, base64 in DB, cascade from `Message`), `ChatUsage` (one row per model call: created `pending` by [lib/rateLimit.ts](lib/rateLimit.ts) for rate limiting, then `/api/chat` fills in status, errorCode, tokens, ttftMs, durationMs, retries for `/stats`; cascade from `User`)
 
 Cascade deletes: User → Conversation → Message. User → Account, Session.
 
@@ -72,6 +72,8 @@ Copy `.env.example` to `.env`:
 | `NEXTAUTH_SECRET` | NextAuth encryption key (`openssl rand -base64 32`) |
 | `NEXTAUTH_URL` | App URL (local: `http://localhost:3100`, prod: the Vercel production URL) |
 | `USER_DAILY_LIMIT` | Optional. Model calls per user per rolling 24h (default 30, `0` = off) — see [lib/rateLimit.ts](lib/rateLimit.ts) |
+| `GEMINI_MODEL` | Optional. Gemini model id for replies and titles (default `gemini-3.5-flash-lite`) |
+| `GEMINI_INPUT_USD_PER_M` / `GEMINI_OUTPUT_USD_PER_M` | Optional. USD per 1M tokens for the dashboard's cost estimate (defaults 0.3 / 2.5, gemini-3.5-flash-lite rates; update them when changing `GEMINI_MODEL`) |
 | `GUEST_DAILY_LIMIT` | Optional. Model calls per guest per rolling 24h (default 10, `0` = off) |
 | `GLOBAL_DAILY_LIMIT` | Optional. Model calls across all users per rolling 24h (default 500, `0` = off) |
 | `DATABASE_URL_UNPOOLED` | Optional. Direct DB URL used by the Prisma CLI for migrations (Neon on Vercel sets it) |
@@ -89,6 +91,7 @@ Copy `.env.example` to `.env`:
 - `GET /api/conversations/:id` — fetch conversation + messages (auth required)
 - `PATCH /api/conversations/:id` — update `title` or `systemPrompt` (auth required)
 - `DELETE /api/conversations/:id` — delete conversation and its messages (auth required)
+- `GET /stats` (page) — observability dashboard; aggregate model-call metrics from `ChatUsage` via [lib/stats.ts](lib/stats.ts), any signed-in user (no per-user data shown)
 
 ## Deployment
 

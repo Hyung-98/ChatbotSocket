@@ -16,13 +16,22 @@ export const GUEST_DAILY_LIMIT = readLimit("GUEST_DAILY_LIMIT", 10);
 /** Model calls per rolling 24h across all users (guards against sign-up farming). `0` disables. */
 export const GLOBAL_DAILY_LIMIT = readLimit("GLOBAL_DAILY_LIMIT", 500);
 
-export type UsageCheck = { ok: true } | { ok: false; error: string };
+export type UsageCheck = { ok: true; usageId: string } | { ok: false; error: string };
+
+export interface UsageMeta {
+  kind: "chat" | "regenerate";
+  model: string;
+}
 
 /**
  * Checks the rolling 24h limits and, if allowed, records one usage for the user.
  * Concurrent requests can overshoot by a request or two, which is fine for a demo budget guard.
  */
-export async function consumeChatUsage(userId: string, isGuest = false): Promise<UsageCheck> {
+export async function consumeChatUsage(
+  userId: string,
+  isGuest: boolean,
+  meta: UsageMeta,
+): Promise<UsageCheck> {
   const since = new Date(Date.now() - WINDOW_MS);
   const userLimit = isGuest ? GUEST_DAILY_LIMIT : USER_DAILY_LIMIT;
 
@@ -50,6 +59,7 @@ export async function consumeChatUsage(userId: string, isGuest = false): Promise
     };
   }
 
-  await prisma.chatUsage.create({ data: { userId } });
-  return { ok: true };
+  // The row is created as "pending"; /api/chat fills in its metrics when the call ends.
+  const row = await prisma.chatUsage.create({ data: { userId, kind: meta.kind, model: meta.model } });
+  return { ok: true, usageId: row.id };
 }

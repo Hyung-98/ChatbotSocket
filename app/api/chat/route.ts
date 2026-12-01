@@ -76,6 +76,8 @@ function toParts(text: string, attachments: StoredAttachment[] = []): GeminiPart
 }
 
 export async function POST(request: Request) {
+  // Latency metrics are measured from here, i.e. as the user experiences them server-side.
+  const requestStart = Date.now();
   const session = await getServerSession(authOptions);
   if (!session?.user?.id) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
@@ -141,8 +143,12 @@ export async function POST(request: Request) {
     attachments = lastUser.attachments;
   }
 
-  const usage = await consumeChatUsage(session.user.id, session.user.isGuest === true);
+  const usage = await consumeChatUsage(session.user.id, session.user.isGuest === true, {
+    kind: regenerate ? "regenerate" : "chat",
+    model: GEMINI_MODEL,
+  });
   if (!usage.ok) return jsonError(usage.error, 429);
+  const usageId = usage.usageId;
 
   if (!regenerate) {
     await prisma.message.create({
@@ -181,6 +187,16 @@ export async function POST(request: Request) {
   const stream = new ReadableStream({
     async start(controller) {
       let fullContent = "";
+      let ttftMs: number | null = null;
+      let retries = 0;
+      let usageMetadata: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } | undefined;
+      let status: "success" | "error" = "error";
+      let errorCode: string | null = null;
+
+      // Enqueue/close throw once the client has disconnected; ignore that.
+      const send = (obj: StreamResponse) => {
+        try { controller.enqueue(encode(obj)); } catch { /* client gone */ }
+      };
 
       try {
         const chat = gemini.chats.create({
@@ -193,17 +209,19 @@ export async function POST(request: Request) {
           history: geminiHistory,
         });
 
-        const geminiResponse = await sendWithRetry(() =>
-          chat.sendMessageStream({
-            message: messageParts,
-          })
+        const geminiResponse = await sendWithRetry(
+          () => chat.sendMessageStream({ message: messageParts }),
+          3,
+          () => { retries += 1; },
         );
 
         for await (const chunk of geminiResponse) {
+          if (chunk.usageMetadata) usageMetadata = chunk.usageMetadata;
           const text = chunk.text;
           if (text) {
+            if (ttftMs === null) ttftMs = Date.now() - requestStart;
             fullContent += text;
-            controller.enqueue(encode({ type: "content", content: text }));
+            send({ type: "content", content: text });
           }
         }
 
@@ -226,17 +244,46 @@ export async function POST(request: Request) {
             .catch(console.error);
         }
 
-        controller.enqueue(encode({ type: "done", conversationId }));
-        controller.close();
+        status = "success";
+        send({ type: "done", conversationId });
       } catch (error) {
         console.error("Chat stream error:", error);
-        const errMsg = isUnavailableError(error)
+        const unavailable = isUnavailableError(error);
+        const quota = isQuotaError(error);
+        // The model's own failure wins; CLIENT_ABORTED only when nothing else explains it.
+        errorCode = unavailable
+          ? "UNAVAILABLE"
+          : quota
+            ? "QUOTA_EXCEEDED"
+            : request.signal.aborted
+              ? "CLIENT_ABORTED"
+              : "INTERNAL";
+        // Provider error text can expose internals (keys, quotas, model names); details stay in the server log.
+        const errMsg = unavailable
           ? "서비스가 일시적으로 혼잡합니다. 잠시 후 다시 시도해주세요."
-          : error instanceof Error
-            ? error.message
-            : "Streaming error";
-        controller.enqueue(encode({ type: "error", error: errMsg }));
-        controller.close();
+          : quota
+            ? "AI 모델 사용량 한도에 도달했습니다. 잠시 후 다시 시도해주세요."
+            : "응답을 생성하지 못했습니다. 다시 시도해주세요.";
+        send({ type: "error", error: errMsg });
+      } finally {
+        try { controller.close(); } catch { /* already closed */ }
+        await prisma.chatUsage
+          .update({
+            where: { id: usageId },
+            data: {
+              status,
+              errorCode,
+              ttftMs,
+              durationMs: Date.now() - requestStart,
+              retries,
+              inputTokens: usageMetadata?.promptTokenCount ?? null,
+              outputTokens:
+                usageMetadata?.candidatesTokenCount != null || usageMetadata?.thoughtsTokenCount != null
+                  ? (usageMetadata?.candidatesTokenCount ?? 0) + (usageMetadata?.thoughtsTokenCount ?? 0)
+                  : null,
+            },
+          })
+          .catch((err) => console.error("Failed to record usage metrics:", err));
       }
     },
   });
@@ -258,13 +305,25 @@ function isUnavailableError(error: unknown): boolean {
   return msg.includes("unavailable") || msg.includes("high demand");
 }
 
-async function sendWithRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+/** Provider-side quota / rate limit (HTTP 429 RESOURCE_EXHAUSTED). Not retried: it won't clear in seconds. */
+function isQuotaError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const e = error as { status?: number; message?: string };
+  return e.status === 429 || (e.message ?? "").includes("RESOURCE_EXHAUSTED");
+}
+
+async function sendWithRetry<T>(
+  fn: () => Promise<T>,
+  attempts = 3,
+  onRetry?: () => void,
+): Promise<T> {
   let delay = 1000;
   for (let i = 1; i <= attempts; i++) {
     try {
       return await fn();
     } catch (error) {
       if (i === attempts || !isUnavailableError(error)) throw error;
+      onRetry?.();
       const jitter = Math.floor(Math.random() * 250);
       await new Promise((res) => setTimeout(res, delay + jitter));
       delay *= 2;

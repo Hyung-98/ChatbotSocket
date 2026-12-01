@@ -10,6 +10,11 @@
   --border-subtle: #D6D1C7;
   --text-muted: #8C8579;
   --accent: #2D2A24;
+  /* Chart tokens (validated against --bg-surface; see /stats) */
+  --series-1: #2a78d6;
+  --series-2: #eb6834;
+  --status-critical: #d03b3b;
+  --chart-grid: #E2DDD3;
 }
 
 .dark {
@@ -20,6 +25,10 @@
   --border-subtle: #3A3630;
   --text-muted: #7A7570;
   --accent: #EDE9E0;
+  --series-1: #3987e5;
+  --series-2: #d95926;
+  --status-critical: #d03b3b;
+  --chart-grid: #34312C;
 }
 
 body {

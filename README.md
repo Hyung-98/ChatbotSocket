@@ -9,7 +9,7 @@ Google Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니�
 | 영역 | 기술 |
 |---|---|
 | Frontend | Next.js 14 (App Router), TypeScript, Tailwind CSS |
-| AI | Google Gemini API (`gemini-3-flash-preview`, `@google/genai`) |
+| AI | Google Gemini API (`gemini-3.5-flash-lite`, `GEMINI_MODEL`로 변경 가능, `@google/genai`) |
 | 인증 | NextAuth v4 (이메일/비밀번호, GitHub OAuth, 게스트 체험) |
 | Database | PostgreSQL + Prisma 7 ORM (`@prisma/adapter-pg`) |
 | 실시간 스트리밍 | Server-Sent Events (SSE) |
@@ -28,6 +28,7 @@ Google Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니�
 - 대화 검색, 라이트/다크 테마 전환
 - 이메일 회원가입, GitHub OAuth 로그인, 가입 없는 게스트 체험 (24시간 후 만료, 만료 계정 자동 정리)
 - Gemini 503 과부하 시 자동 재시도(지수 백오프) 및 오류 배너
+- **운영 대시보드(`/stats`)**: 모델 호출별 첫 토큰 지연(p50/p95), 전체 응답 시간, 성공률·오류 유형, 재시도, 입력/출력 토큰, 추정 비용을 24시간·7일·30일 단위로 시각화 (차트 라이브러리 없이 SVG로 구현, 전체 집계만 표시)
 - 사용량 제한: 계정당 24시간 30회, 게스트 10회, 서비스 전체 24시간 500회 (환경 변수로 조정)
 
 ## 프로젝트 구조
@@ -37,6 +38,7 @@ Google Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니�
 │   ├── layout.tsx               # 루트 레이아웃
 │   ├── page.tsx                 # 진입점 (Server Component, 최근 대화 로드)
 │   ├── login/page.tsx           # 로그인 / 회원가입
+│   ├── stats/page.tsx           # 운영 대시보드 (Server Component)
 │   └── api/
 │       ├── chat/route.ts        # SSE 스트리밍 채팅 (첨부 검증, 재생성, 사용량 제한)
 │       ├── auth/                # NextAuth 핸들러, 회원가입
@@ -50,7 +52,8 @@ Google Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니�
 │   ├── MessageBubble.tsx        # 말풍선 (Markdown, 코드 하이라이트, 첨부 미리보기)
 │   ├── ChatInput.tsx            # 입력창 (파일 첨부, Enter/Shift+Enter)
 │   ├── LoginForm.tsx            # 이메일·GitHub 로그인 폼
-│   └── SystemPromptModal.tsx    # 시스템 프롬프트 설정 모달
+│   ├── SystemPromptModal.tsx    # 시스템 프롬프트 설정 모달
+│   └── stats/charts.tsx         # 대시보드 SVG 차트 (호버 툴팁)
 │
 ├── hooks/
 │   ├── useChat.ts               # SSE 스트림 파싱, 낙관적 업데이트, 오류 처리
@@ -63,6 +66,7 @@ Google Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니�
 │   ├── auth.ts                  # NextAuth 설정 (커스텀 Prisma 어댑터)
 │   ├── rateLimit.ts             # 24시간 사용량 제한 (사용자·게스트·전체)
 │   ├── guest.ts                 # 게스트 계정 생성, 만료 계정 정리
+│   ├── stats.ts                 # 대시보드 집계 쿼리 (백분위수, 시간대별 버킷)
 │   ├── attachments.ts           # 첨부 형식·개수·크기 제한 (클라이언트·서버 공용)
 │   ├── types.ts                 # 공유 TypeScript 타입
 │   └── utils.ts                 # cn(), 파일 변환 유틸리티
@@ -81,7 +85,9 @@ User          id, email(unique), name?, passwordHash?(이메일 가입만), imag
  ├─ Conversation  id, title(기본 "새 대화", 첫 메시지 후 자동 생성), systemPrompt?
  │   └─ Message     id, role(USER | ASSISTANT | SYSTEM), content
  │       └─ Attachment  id, mimeType, fileName, data(base64), size
- ├─ ChatUsage     id, createdAt   — 모델 호출 1회당 1행, 24시간 사용량 제한에 사용
+ ├─ ChatUsage     id, createdAt, kind, status, errorCode, inputTokens, outputTokens,
+ │                ttftMs, durationMs, retries
+ │                — 모델 호출 1회당 1행. 사용량 제한과 운영 대시보드 지표에 함께 사용
  └─ Account / Session              — NextAuth (OAuth 계정, 세션)
 ```
 
@@ -197,6 +203,8 @@ PR을 열면 Vercel이 미리보기(Preview) 배포를 따로 만듭니다.
    - `NEXTAUTH_URL` = 프로덕션 주소 (예: `https://<프로젝트>.vercel.app`)
    - (선택) `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` — GitHub OAuth App의 callback URL을 `https://<프로젝트>.vercel.app/api/auth/callback/github`로 설정
    - (선택) `USER_DAILY_LIMIT`(기본 30), `GUEST_DAILY_LIMIT`(기본 10), `GLOBAL_DAILY_LIMIT`(기본 500) — `0`이면 제한 해제
+   - (선택) `GEMINI_MODEL`(기본 `gemini-3.5-flash-lite`) — 답변과 제목 생성에 쓰는 모델
+   - (선택) `GEMINI_INPUT_USD_PER_M`(기본 0.3), `GEMINI_OUTPUT_USD_PER_M`(기본 2.5) — 대시보드 추정 비용 계산용 100만 토큰당 단가. 모델을 바꾸면 함께 수정
 4. **Deployments → Redeploy**로 환경 변수 반영
 
 > Gemini 콘솔(Google Cloud Billing)에서 예산 알림을 함께 설정해 두는 것을 권장합니다.
@@ -210,6 +218,7 @@ Docker로 직접 호스팅할 경우 `Dockerfile`(runner 스테이지)과 `railw
 - **재생성 시 데이터 보존**: 기존 답변은 새 답변 생성이 성공한 뒤에 트랜잭션으로 교체. 실패하면 DB와 화면 모두 기존 답변이 그대로 남음
 - **첨부 처리**: 첨부는 Attachment 테이블에 저장되고, 이후 요청의 대화 기록과 재생성 요청에 함께 실려 모델이 이전 이미지·파일을 계속 참조할 수 있음. 형식·개수·크기 제한은 `lib/attachments.ts` 한 곳에서 정의해 클라이언트와 서버가 같이 사용하고, 서버는 디코딩한 실제 크기로 재검증
 - **게스트 체험**: NextAuth Credentials provider(`guest`)가 호출될 때마다 임시 계정을 만들어 바로 로그인. 기존 인증·권한 로직을 그대로 쓰므로 게스트끼리 대화가 섞이지 않음. 게스트 JWT는 24시간 뒤 사용자 id를 잃어 로그아웃 상태가 되고, 48시간이 지난 게스트 계정은 새 게스트가 생길 때 대화와 함께 삭제됨(사용량 기록이 24시간 집계 창을 벗어난 뒤 지워지므로 전체 한도 계산이 어긋나지 않음)
+- **관측(Observability)**: 사용량 제한용 `ChatUsage` 행을 호출 시작 시 `pending`으로 만들고, 스트림이 끝나면 같은 행에 결과(성공/오류 유형), 첫 토큰까지 시간, 전체 시간, 503 재시도 횟수, Gemini `usageMetadata`의 토큰 수를 기록. 지표 수집용 테이블을 따로 두지 않아 쓰기가 호출당 한 번 늘어날 뿐이고, 대시보드는 Postgres `percentile_cont`와 `generate_series`로 빈 시간대까지 채운 버킷을 한 번에 집계
 - **비용 보호**: 모델 호출마다 `ChatUsage` 행을 기록하고, 사용자별·전체 24시간 롤링 한도를 넘으면 메시지를 저장하기 전에 429로 거절
 - **Prisma 7**: `prisma.config.ts`에서 DB URL 관리, `PrismaClient`는 `@prisma/adapter-pg` 어댑터 사용
 - **날짜 직렬화**: `app/page.tsx` (Server Component)에서 클라이언트로 전달 시 `JSON.parse(JSON.stringify(...))` 로 Date → string 직렬화
