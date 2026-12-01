@@ -118,4 +118,6 @@ Production runs on **Vercel** with a **Neon** Postgres database.
 
 ## Styling
 
+Assistant replies render through `react-markdown` in [components/MessageBubble.tsx](components/MessageBubble.tsx) with GFM, math (`remark-math` + `rehype-katex`), `remark-cjk-friendly` (bold closing before Korean particles) and highlight.js; [lib/markdown.ts](lib/markdown.ts) escapes `$` that isn't valid inline math so prices aren't rendered as formulas. Code blocks stay dark in both themes because the highlight theme assumes a dark background.
+
 Tailwind CSS with the `cn()` helper ([lib/utils.ts](lib/utils.ts)) wrapping `clsx` + `tailwind-merge`. Global styles and the `.animate-pulse-slow` class (for streaming cursor) are in [app/globals.css](app/globals.css). Supports dark mode via `prefers-color-scheme`.

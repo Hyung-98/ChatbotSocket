@@ -2,10 +2,14 @@
 
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
+import remarkCjkFriendly from "remark-cjk-friendly";
+import rehypeKatex from "rehype-katex";
 import rehypeHighlight from "rehype-highlight";
 import { FileText } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Message } from "@/lib/types";
+import { escapeNonMathDollars } from "@/lib/markdown";
 
 interface Props {
   message: Message;
@@ -73,7 +77,7 @@ export function MessageBubble({
               "prose-code:bg-[var(--bg-surface-alt)] prose-code:text-foreground",
               "prose-code:px-1 prose-code:py-0.5 prose-code:rounded prose-code:text-xs prose-code:font-mono",
               "[&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_pre_code]:rounded-none [&_pre_code]:text-inherit",
-              "prose-pre:bg-[var(--accent)] prose-pre:rounded-xl prose-pre:overflow-x-auto prose-pre:my-2",
+              "prose-pre:bg-[#2D2A24] dark:prose-pre:bg-[#141311] prose-pre:rounded-xl prose-pre:overflow-x-auto prose-pre:my-2",
               "prose-pre:p-4 prose-pre:text-xs",
               "prose-table:text-xs prose-table:border-collapse",
               "prose-th:border prose-th:border-[var(--border-subtle)] prose-th:px-2 prose-th:py-1 prose-th:bg-[var(--bg-surface-alt)]",
@@ -81,12 +85,17 @@ export function MessageBubble({
             )}
           >
             <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              rehypePlugins={[rehypeHighlight]}
+              // remark-math + rehype-katex: models write formulas as $O(n)$ / $$...$$.
+              // remark-cjk-friendly: lets **bold** close right before Korean particles
+              // (e.g. **$O(N)$**입니다), which plain CommonMark doesn't allow.
+              // KaTeX runs before highlighting so math blocks aren't treated as code.
+              remarkPlugins={[remarkGfm, remarkMath, remarkCjkFriendly]}
+              rehypePlugins={[rehypeKatex, rehypeHighlight]}
               components={{
                 pre({ children }) {
                   return (
-                    <pre className="bg-accent rounded-xl overflow-x-auto p-4 text-xs leading-5 my-2">
+                    // Always dark, in both themes: the syntax colors (github-dark-dimmed) assume a dark background.
+                    <pre className="bg-[#2D2A24] dark:bg-[#141311] rounded-xl overflow-x-auto p-4 text-xs leading-5 my-2">
                       {children}
                     </pre>
                   );
@@ -96,7 +105,7 @@ export function MessageBubble({
                   if (isBlock) {
                     return (
                       <code
-                        className={cn(className, "text-xs font-mono text-[var(--bg-surface)]")}
+                        className={cn(className, "text-xs font-mono text-[#EDE9E0]")}
                         {...props}
                       >
                         {children}
@@ -114,7 +123,7 @@ export function MessageBubble({
                 },
               }}
             >
-              {content}
+              {escapeNonMathDollars(content)}
             </ReactMarkdown>
           </div>
         )}
