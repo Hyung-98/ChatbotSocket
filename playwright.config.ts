@@ -20,6 +20,13 @@ const appEnv = {
   NEXTAUTH_SECRET: "e2e-secret",
   NEXTAUTH_URL: BASE_URL,
   GLOBAL_DAILY_LIMIT: "0",
+  // Every test signs in from the same IP; per-IP limits would trip across tests and runs.
+  // The per-email sign-in limit stays on (default 5) and is tested with a fresh email.
+  GUEST_IP_HOURLY_LIMIT: "0",
+  SIGNUP_IP_HOURLY_LIMIT: "0",
+  LOGIN_IP_MAX_FAILURES: "0",
+  GITHUB_CLIENT_ID: "",
+  GITHUB_CLIENT_SECRET: "",
   // Separate build output so a running dev server's .next is left alone.
   NEXT_DIST_DIR: ".next-e2e",
 } as Record<string, string>;
@@ -49,7 +56,8 @@ export default defineConfig({
     },
     {
       command: `npx next build && npx next start -p ${PORT}`,
-      url: `${BASE_URL}/api/health`,
+      // /login, not /api/health: the health check needs the DB, which global setup may create later.
+      url: `${BASE_URL}/login`,
       env: appEnv,
       timeout: 300_000,
       reuseExistingServer: !process.env.CI,

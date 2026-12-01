@@ -67,7 +67,7 @@ Models in [prisma/schema.prisma](prisma/schema.prisma):
 - `Session` — active sessions
 - `VerificationToken` — email verification tokens
 
-**Other:** `Attachment` (message files, base64 in DB, cascade from `Message`), `ChatUsage` (one row per model call: created `pending` by [lib/rateLimit.ts](lib/rateLimit.ts) for rate limiting, then `/api/chat` fills in status, errorCode, tokens, ttftMs, durationMs, retries for `/stats`; cascade from `User`)
+**Other:** `AuthAttempt` (failed sign-ins and sign-up / guest-trial attempts keyed by `email:` or `ip:`, counted by [lib/authLimit.ts](lib/authLimit.ts); rows older than a day are pruned on write), `Attachment` (message files, base64 in DB, cascade from `Message`), `ChatUsage` (one row per model call: created `pending` by [lib/rateLimit.ts](lib/rateLimit.ts) for rate limiting, then `/api/chat` fills in status, errorCode, tokens, ttftMs, durationMs, retries for `/stats`; cascade from `User`)
 
 Cascade deletes: User → Conversation → Message. User → Account, Session.
 
@@ -86,14 +86,16 @@ Copy `.env.example` to `.env`:
 | `GEMINI_INPUT_USD_PER_M` / `GEMINI_OUTPUT_USD_PER_M` | Optional. USD per 1M tokens for the dashboard's cost estimate (defaults 0.3 / 2.5, gemini-3.5-flash-lite rates; update them when changing `GEMINI_MODEL`) |
 | `GUEST_DAILY_LIMIT` | Optional. Model calls per guest per rolling 24h (default 10, `0` = off) |
 | `GLOBAL_DAILY_LIMIT` | Optional. Model calls across all users per rolling 24h (default 500, `0` = off) |
+| `LOGIN_MAX_FAILURES` / `LOGIN_IP_MAX_FAILURES` | Optional. Failed sign-ins per email / per IP per 15 min before sign-in is refused (defaults 5 / 20, `0` = off) — see [lib/authLimit.ts](lib/authLimit.ts) |
+| `SIGNUP_IP_HOURLY_LIMIT` / `GUEST_IP_HOURLY_LIMIT` | Optional. Sign-ups / guest trials per IP per hour (defaults 5 / 10, `0` = off) |
 | `DATABASE_URL_UNPOOLED` | Optional. Direct DB URL used by the Prisma CLI for migrations (Neon on Vercel sets it) |
-| `GITHUB_CLIENT_ID` | GitHub OAuth App client ID (for GitHub login) |
+| `GITHUB_CLIENT_ID` | GitHub OAuth App client ID (for GitHub login; the provider and its button are left out unless both GitHub vars are set) |
 | `GITHUB_CLIENT_SECRET` | GitHub OAuth App client secret (for GitHub login) |
 
 ## API Endpoints
 
-- `GET /api/health` — health check; returns `{ status: 'ok' }` (used by Railway healthcheck)
-- `POST /api/auth/signup` — register with email + password; returns `{ id, email }`
+- `GET /api/health` — health check with a DB round trip; `{ status: 'ok', db: 'ok' }`, or 503 when the DB is unreachable (used by Railway healthcheck; Playwright waits on `/login` instead, since global setup may create the DB later)
+- `POST /api/auth/signup` — register with email + password; returns `{ id, email }`. Input rules (email format, lower-cased email, 8+ chars, ≤72 bytes for bcrypt) live in [lib/authValidation.ts](lib/authValidation.ts), shared with the form
 - `GET /api/session/clear` — clears the session cookie if its user no longer exists, then redirects to `/login` (a valid session is left alone and redirected to `/`)
 - `GET|POST /api/auth/[...nextauth]` — NextAuth session endpoints (login, logout, OAuth callback)
 - `POST /api/chat` — send a message; returns SSE stream of `StreamResponse` chunks

@@ -27,6 +27,18 @@ model User {
   @@index([isGuest, createdAt])
 }
 
+// Failed sign-ins and sign-up / guest-trial attempts, for brute-force and abuse limits
+// (lib/authLimit.ts). Rows older than a day are pruned as new ones are written.
+model AuthAttempt {
+  id        String   @id @default(cuid())
+  kind      String // login (failed sign-in) | signup | guest
+  key       String // "email:<address>" or "ip:<address>"
+  createdAt DateTime @default(now())
+
+  @@index([kind, key, createdAt])
+  @@index([createdAt])
+}
+
 // One row per model call (send or regenerate). Used for rolling 24h rate limits and,
 // once the call finishes, holds its metrics for the /stats dashboard.
 model ChatUsage {

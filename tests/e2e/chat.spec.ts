@@ -126,3 +126,52 @@ test("the dashboard lists the calls just made", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "최근 호출" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "메시지" }).first()).toBeVisible();
 });
+
+const uniqueEmail = () => `e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.com`;
+const emailInput = (page: Page) => page.getByRole("textbox", { name: "이메일" });
+const passwordInput = (page: Page) => page.getByLabel("비밀번호");
+const formAlert = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ }).and(page.locator("p"));
+
+test("the login page hides GitHub sign-in when OAuth isn't configured", async ({ page }) => {
+  await page.goto("/login");
+  await expect(page.getByRole("button", { name: "가입 없이 게스트로 체험하기" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "GitHub으로 계속하기" })).toHaveCount(0);
+});
+
+test("sign-up rejects a malformed email, then signs up and in with a valid one", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByRole("button", { name: "회원가입", exact: true }).first().click();
+  await emailInput(page).fill("not-an-email");
+  await passwordInput(page).fill("password123");
+  await page.locator("form").getByRole("button", { name: "회원가입" }).click();
+  await expect(formAlert(page)).toHaveText("올바른 이메일 주소를 입력해주세요.");
+
+  // The API checks too, not just the form.
+  const res = await page.request.post("/api/auth/signup", { data: { email: "me@nowhere", password: "password123" } });
+  expect(res.status()).toBe(400);
+
+  await emailInput(page).fill(uniqueEmail());
+  await page.locator("form").getByRole("button", { name: "회원가입" }).click();
+  await expect(page).toHaveURL("/");
+  await expect(input(page)).toBeVisible();
+});
+
+test("sign-in locks an email for a while after 5 wrong passwords", async ({ page, request }) => {
+  const email = uniqueEmail();
+  expect((await request.post("/api/auth/signup", { data: { email, password: "right-password" } })).status()).toBe(201);
+
+  await page.goto("/login");
+  await emailInput(page).fill(email);
+  const submit = page.locator("form").getByRole("button", { name: "로그인" });
+  for (let i = 0; i < 5; i++) {
+    await passwordInput(page).fill(`wrong-${i}`);
+    await submit.click();
+    await expect(formAlert(page)).toHaveText("이메일 또는 비밀번호가 올바르지 않습니다.");
+  }
+
+  // Even the right password is refused now.
+  await passwordInput(page).fill("right-password");
+  await submit.click();
+  await expect(formAlert(page)).toContainText("로그인 시도가 너무 많습니다");
+  await expect(page).toHaveURL(/\/login/);
+});

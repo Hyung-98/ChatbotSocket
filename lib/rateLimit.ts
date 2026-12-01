@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 
-function readLimit(name: string, fallback: number): number {
+export function readLimit(name: string, fallback: number): number {
   const raw = process.env[name];
   if (raw === undefined || raw.trim() === "") return fallback;
   const n = Number(raw);

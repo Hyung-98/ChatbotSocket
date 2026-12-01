@@ -6,6 +6,14 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { createGuestUser, GUEST_SESSION_MS } from '@/lib/guest';
 import { USE_SECURE_COOKIES } from '@/lib/authCookies';
+import { clientIp, consumeCreateAttempt, loginAllowed, recordLoginFailure, TOO_MANY_ATTEMPTS } from '@/lib/authLimit';
+import { normalizeEmail } from '@/lib/authValidation';
+
+/** GitHub sign-in is offered only when its OAuth app is configured. */
+export const GITHUB_ENABLED = Boolean(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET);
+
+/** Compared against when the email has no password, so a miss takes as long as a wrong password. */
+const DUMMY_HASH = '$2b$12$vTG8pldDmyI/et8QhyTg0u7uHRSLNAxZ6ll.e5Q0KL9mARtusQPWK';
 
 // ---------------------------------------------------------------------------
 // Custom Prisma Adapter (Prisma 7 호환, @next-auth/prisma-adapter 미사용)
@@ -93,26 +101,37 @@ export const authOptions: AuthOptions = {
   // Must match the middleware's cookie name; see lib/authCookies.ts.
   useSecureCookies: USE_SECURE_COOKIES,
   providers: [
-    GitHubProvider({
-      clientId: process.env.GITHUB_CLIENT_ID!,
-      clientSecret: process.env.GITHUB_CLIENT_SECRET!,
-    }),
+    ...(GITHUB_ENABLED
+      ? [
+          GitHubProvider({
+            clientId: process.env.GITHUB_CLIENT_ID!,
+            clientSecret: process.env.GITHUB_CLIENT_SECRET!,
+          }),
+        ]
+      : []),
     CredentialsProvider({
       name: 'credentials',
       credentials: {
         email: { label: 'Email', type: 'email' },
         password: { label: 'Password', type: 'password' },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
         if (!credentials?.email || !credentials?.password) return null;
+        const email = normalizeEmail(credentials.email);
+        const ip = clientIp(req?.headers);
 
-        const user = await prisma.user.findUnique({
-          where: { email: credentials.email },
+        // Thrown errors reach the client as `result.error`; returning null means "wrong password".
+        if (!(await loginAllowed(email, ip))) throw new Error(TOO_MANY_ATTEMPTS);
+
+        // Case-insensitive so accounts created before emails were lower-cased still match.
+        const user = await prisma.user.findFirst({
+          where: { email: { equals: email, mode: 'insensitive' }, isGuest: false },
         });
-        if (!user || !user.passwordHash) return null;
-
-        const isValid = await bcrypt.compare(credentials.password, user.passwordHash);
-        if (!isValid) return null;
+        const isValid = await bcrypt.compare(credentials.password, user?.passwordHash ?? DUMMY_HASH);
+        if (!user?.passwordHash || !isValid) {
+          await recordLoginFailure(email, ip);
+          return null;
+        }
 
         return { id: user.id, email: user.email, name: user.name, image: user.image };
       },
@@ -123,7 +142,8 @@ export const authOptions: AuthOptions = {
       id: 'guest',
       name: 'guest',
       credentials: {},
-      async authorize() {
+      async authorize(_credentials, req) {
+        if (!(await consumeCreateAttempt('guest', clientIp(req?.headers)))) throw new Error(TOO_MANY_ATTEMPTS);
         const user = await createGuestUser();
         return { id: user.id, email: user.email, name: user.name, image: null, isGuest: true };
       },
