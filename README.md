@@ -1,6 +1,6 @@
 # AI Assistant Chatbot
 
-Claude API와 Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니다.
+Google Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니다. 스트리밍 응답, 멀티모달 첨부, 대화 관리, 인증과 사용량 제한까지 갖춘 풀스택 Next.js 앱입니다.
 
 **데모:** _Vercel 배포 후 URL 추가 예정_ — 회원가입 후 바로 사용할 수 있으며, 데모 비용 보호를 위해 계정당 24시간 30회로 사용량이 제한됩니다.
 
@@ -9,7 +9,8 @@ Claude API와 Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션
 | 영역 | 기술 |
 |---|---|
 | Frontend | Next.js 14 (App Router), TypeScript, Tailwind CSS |
-| AI | Anthropic Claude API (`claude-sonnet-4-20250514`), Google Gemini API (`gemini-2.5-flash`) |
+| AI | Google Gemini API (`gemini-3-flash-preview`, `@google/genai`) |
+| 인증 | NextAuth v4 (이메일/비밀번호, GitHub OAuth) |
 | Database | PostgreSQL + Prisma 7 ORM (`@prisma/adapter-pg`) |
 | 실시간 스트리밍 | Server-Sent Events (SSE) |
 | 인프라 | Vercel, Neon PostgreSQL (Docker 이미지도 제공) |
@@ -19,10 +20,10 @@ Claude API와 Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션
 
 - 실시간 스트리밍 응답 (SSE)
 - 대화 히스토리 저장 및 관리
-- 여러 대화 세션 관리 (상단 드롭다운 전환)
+- 여러 대화 세션 관리 (사이드바에서 전환, 모바일 스와이프로 닫기)
 - 첫 메시지 기반 대화 제목 자동 생성
 - 대화별 시스템 프롬프트 설정 (AI 역할 커스터마이징)
-- 이미지·텍스트 파일 첨부 (멀티모달, 합계 3MB)
+- 이미지·텍스트 파일 첨부 (멀티모달, 최대 5개·합계 3MB, 서버에서 형식·크기 재검증) — 이후 대화와 답변 재생성에도 첨부가 유지됨
 - 답변 재생성 (실패 시 기존 답변 보존)
 - 대화 검색, 라이트/다크 테마 전환
 - 이메일 회원가입 및 GitHub OAuth 로그인
@@ -34,69 +35,72 @@ Claude API와 Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션
 ```
 ├── app/
 │   ├── layout.tsx               # 루트 레이아웃
-│   ├── page.tsx                 # 진입점 (Server Component)
-│   ├── globals.css              # 전역 스타일 + 애니메이션
+│   ├── page.tsx                 # 진입점 (Server Component, 최근 대화 로드)
+│   ├── login/page.tsx           # 로그인 / 회원가입
 │   └── api/
-│       ├── chat/route.ts        # SSE 스트리밍 채팅 엔드포인트
-│       └── conversations/
-│           ├── route.ts         # 대화 목록 조회/생성
-│           └── [id]/route.ts    # 대화 조회/수정/삭제
+│       ├── chat/route.ts        # SSE 스트리밍 채팅 (첨부 검증, 재생성, 사용량 제한)
+│       ├── auth/                # NextAuth 핸들러, 회원가입
+│       ├── conversations/       # 대화 목록·생성·조회·수정·삭제, 검색
+│       └── health/route.ts      # 헬스 체크
 │
 ├── components/
-│   ├── ChatInterface.tsx        # 최상위 클라이언트 컴포넌트
-│   ├── ConversationHeader.tsx   # 헤더 (드롭다운, 시스템 프롬프트 버튼)
-│   ├── MessageList.tsx          # 메시지 목록 (자동 스크롤)
-│   ├── MessageBubble.tsx        # 개별 메시지 말풍선
-│   ├── ChatInput.tsx            # 입력창 (auto-resize, Enter/Shift+Enter)
+│   ├── ChatInterface.tsx        # 최상위 클라이언트 컴포넌트 (사이드바, 검색, 오류 배너)
+│   ├── ConversationHeader.tsx   # 헤더 (제목, 시스템 프롬프트, 테마)
+│   ├── MessageList.tsx          # 메시지 목록 (자동 스크롤, 재생성 버튼)
+│   ├── MessageBubble.tsx        # 말풍선 (Markdown, 코드 하이라이트, 첨부 미리보기)
+│   ├── ChatInput.tsx            # 입력창 (파일 첨부, Enter/Shift+Enter)
+│   ├── LoginForm.tsx            # 이메일·GitHub 로그인 폼
 │   └── SystemPromptModal.tsx    # 시스템 프롬프트 설정 모달
 │
 ├── hooks/
-│   ├── useChat.ts               # SSE 스트리밍 상태 관리
-│   └── useConversations.ts      # 대화 CRUD 상태 관리
+│   ├── useChat.ts               # SSE 스트림 파싱, 낙관적 업데이트, 오류 처리
+│   ├── useConversations.ts      # 대화 CRUD 상태 관리
+│   └── useTheme.ts              # 라이트/다크 테마
 │
 ├── lib/
-│   ├── anthropic.ts             # Anthropic 클라이언트 싱글턴
-│   ├── google.ts                # Google Gemini 클라이언트 싱글턴
+│   ├── google.ts                # Gemini 클라이언트 싱글턴, 모델 설정
 │   ├── prisma.ts                # Prisma 클라이언트 싱글턴 (adapter-pg)
+│   ├── auth.ts                  # NextAuth 설정 (커스텀 Prisma 어댑터)
+│   ├── rateLimit.ts             # 24시간 사용량 제한
+│   ├── attachments.ts           # 첨부 형식·개수·크기 제한 (클라이언트·서버 공용)
 │   ├── types.ts                 # 공유 TypeScript 타입
-│   └── utils.ts                 # cn(), formatDate() 유틸리티
+│   └── utils.ts                 # cn(), 파일 변환 유틸리티
 │
 ├── prisma/
-│   └── schema.prisma            # DB 스키마
+│   ├── schema.prisma            # DB 스키마
+│   └── migrations/              # 마이그레이션 (배포 시 자동 적용)
 ├── prisma.config.ts             # Prisma 7 설정 파일
-├── railway.json                 # (선택) Railway/Docker 배포 설정
-│
-└── .github/workflows/ci.yml    # CI/CD 파이프라인
+└── .github/workflows/ci.yml     # CI (lint, Docker 이미지 빌드)
 ```
 
 ## 데이터베이스 스키마
 
 ```
-Conversation
-  id           String  (cuid)
-  title        String  (기본값: "새 대화", 첫 메시지 후 자동 생성)
-  systemPrompt String? (대화별 AI 역할 설정)
-  createdAt    DateTime
-  updatedAt    DateTime
-
-Message
-  id             String  (cuid)
-  conversationId String  (→ Conversation, cascade delete)
-  role           Role    (USER | ASSISTANT | SYSTEM)
-  content        String  (text)
-  createdAt      DateTime
+User          id, email(unique), name?, passwordHash?(이메일 가입만), image?
+ ├─ Conversation  id, title(기본 "새 대화", 첫 메시지 후 자동 생성), systemPrompt?
+ │   └─ Message     id, role(USER | ASSISTANT | SYSTEM), content
+ │       └─ Attachment  id, mimeType, fileName, data(base64), size
+ ├─ ChatUsage     id, createdAt   — 모델 호출 1회당 1행, 24시간 사용량 제한에 사용
+ └─ Account / Session              — NextAuth (OAuth 계정, 세션)
 ```
+
+삭제는 User → Conversation → Message → Attachment 순으로 cascade됩니다.
 
 ## API 엔드포인트
 
+`/api/health`, `/api/auth/*`를 제외한 모든 엔드포인트는 로그인이 필요하며, 본인의 대화만 접근할 수 있습니다.
+
 | 메서드 | 경로 | 설명 |
 |---|---|---|
-| `POST` | `/api/chat` | 메시지 전송 → SSE 스트리밍 응답 |
+| `POST` | `/api/chat` | 메시지 전송(`{ conversationId, message, attachments? }`) 또는 재생성(`{ conversationId, regenerate: true }`) → SSE 스트리밍 응답 |
 | `GET` | `/api/conversations` | 대화 목록 조회 (updatedAt 내림차순) |
 | `POST` | `/api/conversations` | 새 대화 생성 |
+| `GET` | `/api/conversations/search?q=` | 메시지 내용으로 대화 검색 |
 | `GET` | `/api/conversations/:id` | 대화 + 메시지 전체 조회 |
 | `PATCH` | `/api/conversations/:id` | 제목 또는 시스템 프롬프트 수정 |
 | `DELETE` | `/api/conversations/:id` | 대화 삭제 (메시지 cascade) |
+| `POST` | `/api/auth/signup` | 이메일 회원가입 |
+| `GET` | `/api/health` | 헬스 체크 |
 
 ## 설치 및 실행
 
@@ -117,9 +121,6 @@ cp .env.example .env
 ```env
 # PostgreSQL — Windows에서 localhost 대신 반드시 127.0.0.1 사용
 DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:5432/ai_chatbot?schema=public"
-
-# Anthropic Claude API 키 (https://console.anthropic.com)
-ANTHROPIC_API_KEY="sk-ant-..."
 
 # Google Gemini API 키 (https://aistudio.google.com/apikey)
 GEMINI_API_KEY="AIza..."
@@ -190,7 +191,7 @@ PR을 열면 Vercel이 미리보기(Preview) 배포를 따로 만듭니다.
 1. [Vercel](https://vercel.com)에서 **Add New → Project** → 이 GitHub 레포 Import (Framework: Next.js, 설정 변경 불필요 — `vercel-build` 스크립트가 자동 사용됨)
 2. 프로젝트 **Storage → Create Database → Neon (Postgres)** 연결 → `DATABASE_URL`, `DATABASE_URL_UNPOOLED`가 자동 주입됨
 3. **Settings → Environment Variables**에 추가:
-   - `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`
+   - `GEMINI_API_KEY`
    - `NEXTAUTH_SECRET` (`openssl rand -base64 32`)
    - `NEXTAUTH_URL` = 프로덕션 주소 (예: `https://<프로젝트>.vercel.app`)
    - (선택) `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` — GitHub OAuth App의 callback URL을 `https://<프로젝트>.vercel.app/api/auth/callback/github`로 설정
@@ -204,7 +205,10 @@ Docker로 직접 호스팅할 경우 `Dockerfile`(runner 스테이지)과 `railw
 ## 아키텍처 메모
 
 - **SSE 스트리밍**: `POST /api/chat`은 `ReadableStream`으로 `data: {...}\n\n` 형식의 SSE를 클라이언트에 전송. 클라이언트의 `useChat` 훅이 TCP 청크 분리에 강건한 버퍼 파싱으로 처리
-- **제목 자동 생성**: 첫 메시지 교환 후 백그라운드에서 별도 Claude API 호출로 20자 이내 한국어 제목 생성 (스트리밍 응답 블로킹 없음)
+- **제목 자동 생성**: 첫 메시지 교환 후 백그라운드에서 별도 Gemini 호출로 20자 이내 한국어 제목 생성 (스트리밍 응답 블로킹 없음)
+- **재생성 시 데이터 보존**: 기존 답변은 새 답변 생성이 성공한 뒤에 트랜잭션으로 교체. 실패하면 DB와 화면 모두 기존 답변이 그대로 남음
+- **첨부 처리**: 첨부는 Attachment 테이블에 저장되고, 이후 요청의 대화 기록과 재생성 요청에 함께 실려 모델이 이전 이미지·파일을 계속 참조할 수 있음. 형식·개수·크기 제한은 `lib/attachments.ts` 한 곳에서 정의해 클라이언트와 서버가 같이 사용하고, 서버는 디코딩한 실제 크기로 재검증
+- **비용 보호**: 모델 호출마다 `ChatUsage` 행을 기록하고, 사용자별·전체 24시간 롤링 한도를 넘으면 메시지를 저장하기 전에 429로 거절
 - **Prisma 7**: `prisma.config.ts`에서 DB URL 관리, `PrismaClient`는 `@prisma/adapter-pg` 어댑터 사용
 - **날짜 직렬화**: `app/page.tsx` (Server Component)에서 클라이언트로 전달 시 `JSON.parse(JSON.stringify(...))` 로 Date → string 직렬화
 

@@ -26,19 +26,19 @@ Single Next.js 14 App Router application (no monorepo). All API logic lives in R
 
 **Data flow for chat:**
 1. Client sends `POST /api/chat` with `{ conversationId?, message }`.
-2. Route handler persists the user message to Postgres via Prisma, then calls the Claude API.
-3. Claude streams tokens back via SSE (`StreamResponse` type). The route handler writes `data: {...}\n\n` chunks directly to a `ReadableStream`.
+2. Route handler validates attachments, persists the user message (and its attachments) to Postgres via Prisma, then calls the Gemini API with the full history including earlier attachments.
+3. Gemini streams tokens back via SSE (`StreamResponse` type). The route handler writes `data: {...}\n\n` chunks directly to a `ReadableStream`.
 4. Client-side hook reads the stream and appends tokens to the UI incrementally.
 5. On stream end, the assistant message is persisted.
 
 **Key singletons:**
 - [lib/prisma.ts](lib/prisma.ts) — singleton `PrismaClient` (cached on `globalThis` to survive hot-reloads)
-- [lib/anthropic.ts](lib/anthropic.ts) — singleton `Anthropic` client; exports `CLAUDE_MODEL` and `DEFAULT_MAX_TOKENS` (4096). The model is currently `claude-sonnet-4-20250514` — update here to change the model globally.
-- [lib/google.ts](lib/google.ts) — singleton `GoogleGenAI` client; exports `GEMINI_MODEL` (`gemini-3-flash-preview`) and `gemini` instance. Throws at module load if `GEMINI_API_KEY` is absent.
+- [lib/google.ts](lib/google.ts) — singleton `GoogleGenAI` client; exports `GEMINI_MODEL` (`gemini-3-flash-preview`) and `gemini` instance. Throws at module load if `GEMINI_API_KEY` is absent. This is the only model provider.
+- [lib/attachments.ts](lib/attachments.ts) — attachment limits (accepted MIME types, max 5 files, 3MB total) shared by `ChatInput` and `/api/chat`; the server re-validates using the decoded size
 - [lib/auth.ts](lib/auth.ts) — NextAuth `authOptions` (Credentials + GitHub OAuth providers)
 
 **Types** ([lib/types.ts](lib/types.ts)):
-- `ChatMessage` — `{ role: 'user'|'assistant', content }` — the shape sent to the Claude API
+- `ChatMessage` — `{ role: 'user'|'assistant', content }` — chat history shape
 - `StreamResponse` — `{ type: 'content'|'error'|'done', content?, error? }` — SSE payload format
 - `Message` / `Conversation` — mirror the Prisma models for client-side use
 
@@ -67,7 +67,6 @@ Copy `.env.example` to `.env`:
 | Variable | Description |
 |---|---|
 | `DATABASE_URL` | PostgreSQL connection string |
-| `ANTHROPIC_API_KEY` | Claude API key (required at module load — see [lib/anthropic.ts](lib/anthropic.ts)) |
 | `GEMINI_API_KEY` | Google Gemini API key (required at module load — see [lib/google.ts](lib/google.ts)) |
 | `NEXTAUTH_SECRET` | NextAuth encryption key (`openssl rand -base64 32`) |
 | `NEXTAUTH_URL` | App URL (local: `http://localhost:3100`, prod: the Vercel production URL) |

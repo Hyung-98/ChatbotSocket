@@ -5,7 +5,7 @@ import { Providers } from '@/components/Providers';
 
 export const metadata: Metadata = {
   title: 'AI 챗봇',
-  description: 'Claude AI 기반 개인 비서 챗봇',
+  description: 'Gemini 기반 AI 개인 비서 챗봇',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -32,10 +32,9 @@ ENV DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholde
 # Generate the Prisma client before building
 RUN npm run db:generate
 
-# lib/anthropic.ts and lib/google.ts throw at module load if API keys are absent.
+# lib/google.ts throws at module load if API keys are absent.
 # next build statically analyzes routes and imports these files.
 # Pass dummy build-time placeholders so the throw never fires.
-ENV ANTHROPIC_API_KEY="build-time-placeholder"
 ENV GEMINI_API_KEY="build-time-placeholder"
 ENV NEXTAUTH_SECRET="build-time-placeholder"
 ENV NEXTAUTH_URL="http://localhost:3000"

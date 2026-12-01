@@ -41,10 +41,9 @@ jobs:
         run: npm run db:generate
 
       - name: Run ESLint
-        # Pass dummy API key values so lib/anthropic.ts / lib/google.ts don't throw
+        # Pass dummy API key values so lib/google.ts doesn't throw
         # when ESLint imports them for static analysis.
         env:
-          ANTHROPIC_API_KEY: lint-placeholder
           GEMINI_API_KEY: lint-placeholder
           NEXTAUTH_SECRET: lint-placeholder
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder

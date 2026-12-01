@@ -4,11 +4,14 @@ import { useState, useRef, useCallback, type KeyboardEvent, type ChangeEvent } f
 import { SendHorizontal, Square, Paperclip, X, FileText } from 'lucide-react';
 import type { AttachmentInput } from '@/lib/types';
 import { cn, fileToBase64 } from '@/lib/utils';
+import {
+  ACCEPTED_MIME_TYPES,
+  MAX_ATTACHMENTS,
+  MAX_TOTAL_SIZE,
+  isAcceptedMimeType,
+} from '@/lib/attachments';
 
-// Total raw size of all attachments in one message. Base64 inflates by ~4/3, so 3MB
-// stays under the 4.5MB request body limit of serverless hosts such as Vercel.
-const MAX_TOTAL_SIZE = 3 * 1024 * 1024; // 3MB
-const ACCEPTED = 'image/png,image/jpeg,image/webp,image/gif,text/plain';
+const ACCEPTED = ACCEPTED_MIME_TYPES.join(',');
 
 interface Props {
   onSend: (message: string, attachments: AttachmentInput[]) => void;
@@ -48,12 +51,22 @@ export function ChatInput({ onSend, disabled }: Props) {
   const handleFileChange = useCallback(async (e: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []);
     let total = pendingAttachments.reduce((sum, a) => sum + a.size, 0);
+    let count = pendingAttachments.length;
     for (const file of files) {
+      if (!isAcceptedMimeType(file.type)) {
+        alert(`${file.name}: 이미지(PNG, JPEG, WebP, GIF)와 .txt 파일만 첨부할 수 있습니다.`);
+        continue;
+      }
+      if (count >= MAX_ATTACHMENTS) {
+        alert(`첨부 파일은 최대 ${MAX_ATTACHMENTS}개까지 가능합니다.`);
+        break;
+      }
       if (total + file.size > MAX_TOTAL_SIZE) {
         alert(`${file.name}: 첨부 파일은 합계 3MB까지 가능합니다.`);
         continue;
       }
       total += file.size;
+      count += 1;
       try {
         const data = await fileToBase64(file);
         setPendingAttachments((prev) => [

@@ -1,13 +1,79 @@
 import { prisma } from "@/lib/prisma";
 import { gemini, GEMINI_MODEL } from "@/lib/google";
-import type { ChatMessage, StreamResponse, AttachmentInput } from "@/lib/types";
+import type { StreamResponse, AttachmentInput } from "@/lib/types";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/auth";
 import { consumeChatUsage } from "@/lib/rateLimit";
+import { isAcceptedMimeType, MAX_ATTACHMENTS, MAX_TOTAL_SIZE } from "@/lib/attachments";
 
 export const dynamic = "force-dynamic";
 // Streaming replies (plus 503 retries) can outlast the default serverless timeout.
 export const maxDuration = 60;
+
+const MAX_MESSAGE_LENGTH = 10_000;
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+type GeminiPart = { text: string } | { inlineData: { mimeType: string; data: string } };
+type StoredAttachment = Pick<AttachmentInput, "mimeType" | "fileName" | "data">;
+
+function jsonError(error: string, status: number) {
+  return new Response(JSON.stringify({ error }), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+/**
+ * Validates attachments from the request body. The client enforces the same limits,
+ * but the API can be called directly, so the server re-checks type, encoding and size
+ * (computed from the decoded data, not the client-reported `size`).
+ */
+function parseAttachments(raw: unknown): { ok: true; value: AttachmentInput[] } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: [] };
+  if (!Array.isArray(raw)) return { ok: false, error: "Invalid attachments" };
+  if (raw.length > MAX_ATTACHMENTS) {
+    return { ok: false, error: `첨부 파일은 최대 ${MAX_ATTACHMENTS}개까지 가능합니다.` };
+  }
+
+  const value: AttachmentInput[] = [];
+  let total = 0;
+  for (const item of raw) {
+    const { mimeType, fileName, data } = (item ?? {}) as Record<string, unknown>;
+    if (typeof mimeType !== "string" || !isAcceptedMimeType(mimeType)) {
+      return { ok: false, error: "이미지(PNG, JPEG, WebP, GIF)와 .txt 파일만 첨부할 수 있습니다." };
+    }
+    if (typeof fileName !== "string" || !fileName.trim() || fileName.length > 255) {
+      return { ok: false, error: "Invalid attachment file name" };
+    }
+    if (typeof data !== "string" || !data || data.length % 4 !== 0 || !BASE64_RE.test(data)) {
+      return { ok: false, error: "Invalid attachment data" };
+    }
+    const size = Buffer.byteLength(data, "base64");
+    total += size;
+    if (total > MAX_TOTAL_SIZE) {
+      return { ok: false, error: "첨부 파일은 합계 3MB까지 가능합니다." };
+    }
+    value.push({ mimeType, fileName: fileName.trim(), data, size });
+  }
+  return { ok: true, value };
+}
+
+/** Converts a message's text and attachments into Gemini content parts. */
+function toParts(text: string, attachments: StoredAttachment[] = []): GeminiPart[] {
+  const parts: GeminiPart[] = [];
+  if (text) parts.push({ text });
+  for (const att of attachments) {
+    if (att.mimeType.startsWith("image/")) {
+      parts.push({ inlineData: { mimeType: att.mimeType, data: att.data } });
+    } else if (att.mimeType === "text/plain") {
+      parts.push({
+        text: `\n\n[첨부 파일: ${att.fileName}]\n${Buffer.from(att.data, "base64").toString("utf-8")}`,
+      });
+    }
+  }
+  // Gemini rejects a turn with no parts.
+  return parts.length > 0 ? parts : [{ text: "" }];
+}
 
 export async function POST(request: Request) {
   const session = await getServerSession(authOptions);
@@ -18,60 +84,46 @@ export async function POST(request: Request) {
     });
   }
 
-  let conversationId: string;
-  let message: string;
-  let regenerate = false;
-  let attachments: AttachmentInput[] = [];
-
+  let body: Record<string, unknown>;
   try {
-    const body = await request.json();
-    conversationId = body.conversationId;
-    message = body.message ?? "";
-    regenerate = body.regenerate === true;
-    attachments = Array.isArray(body.attachments) ? body.attachments : [];
-
-    if (!conversationId) {
-      return new Response(
-        JSON.stringify({ error: "Missing conversationId" }),
-        { status: 400, headers: { "Content-Type": "application/json" } },
-      );
-    }
-    if (!regenerate && !message?.trim()) {
-      return new Response(
-        JSON.stringify({ error: "Missing message" }),
-        { status: 400, headers: { "Content-Type": "application/json" } },
-      );
-    }
+    body = await request.json();
   } catch {
-    return new Response(JSON.stringify({ error: "Invalid request body" }), {
-      status: 400,
-      headers: { "Content-Type": "application/json" },
-    });
+    return jsonError("Invalid request body", 400);
+  }
+
+  const conversationId = typeof body.conversationId === "string" ? body.conversationId : "";
+  const regenerate = body.regenerate === true;
+  let message = typeof body.message === "string" ? body.message.trim() : "";
+  let attachments: StoredAttachment[] = [];
+  let newAttachments: AttachmentInput[] = [];
+
+  if (!conversationId) return jsonError("Missing conversationId", 400);
+  if (!regenerate) {
+    const parsed = parseAttachments(body.attachments);
+    if (!parsed.ok) return jsonError(parsed.error, 400);
+    newAttachments = parsed.value;
+    attachments = newAttachments;
+    if (!message && attachments.length === 0) return jsonError("Missing message", 400);
+    if (message.length > MAX_MESSAGE_LENGTH) {
+      return jsonError(`메시지는 ${MAX_MESSAGE_LENGTH.toLocaleString()}자까지 입력할 수 있습니다.`, 400);
+    }
   }
 
   const conversation = await prisma.conversation.findUnique({
     where: { id: conversationId, userId: session.user.id },
-    include: { messages: { orderBy: { createdAt: "asc" } } },
+    include: {
+      messages: {
+        orderBy: { createdAt: "asc" },
+        include: { attachments: { orderBy: { createdAt: "asc" } } },
+      },
+    },
   });
 
-  if (!conversation) {
-    return new Response(JSON.stringify({ error: "Conversation not found" }), {
-      status: 404,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
+  if (!conversation) return jsonError("Conversation not found", 404);
 
-  const usage = await consumeChatUsage(session.user.id);
-  if (!usage.ok) {
-    return new Response(JSON.stringify({ error: usage.error }), {
-      status: 429,
-      headers: { "Content-Type": "application/json" },
-    });
-  }
-
-  // Regenerate mode: re-answer the last user message. A trailing assistant reply
-  // is replaced, but only deleted once the new reply has been generated, so a
-  // failed regenerate never loses the existing answer.
+  // Regenerate mode: re-answer the last user message (with its attachments). A trailing
+  // assistant reply is replaced, but only deleted once the new reply has been generated,
+  // so a failed regenerate never loses the existing answer.
   let replaceMessageId: string | null = null;
   if (regenerate) {
     const last = conversation.messages[conversation.messages.length - 1];
@@ -79,26 +131,29 @@ export async function POST(request: Request) {
       replaceMessageId = last.id;
       conversation.messages.pop();
     }
-    const lastUser = [...conversation.messages]
-      .reverse()
-      .find((m) => m.role === "USER");
-    message = lastUser?.content ?? "";
-    if (!message) {
-      return new Response(JSON.stringify({ error: "No user message to regenerate" }), {
-        status: 400,
-        headers: { "Content-Type": "application/json" },
-      });
+    const lastUser = conversation.messages[conversation.messages.length - 1];
+    if (lastUser?.role !== "USER" || (!lastUser.content && lastUser.attachments.length === 0)) {
+      return jsonError("No user message to regenerate", 400);
     }
-  } else {
-    const userMsg = await prisma.message.create({
+    // History is everything before the message being re-answered.
+    conversation.messages.pop();
+    message = lastUser.content;
+    attachments = lastUser.attachments;
+  }
+
+  const usage = await consumeChatUsage(session.user.id);
+  if (!usage.ok) return jsonError(usage.error, 429);
+
+  if (!regenerate) {
+    await prisma.message.create({
       data: {
         conversationId,
         role: "USER",
-        content: message.trim(),
-        ...(attachments.length > 0
+        content: message,
+        ...(newAttachments.length > 0
           ? {
               attachments: {
-                create: attachments.map((a) => ({
+                create: newAttachments.map((a) => ({
                   mimeType: a.mimeType,
                   fileName: a.fileName,
                   data: a.data,
@@ -109,19 +164,16 @@ export async function POST(request: Request) {
           : {}),
       },
     });
-    void userMsg;
   }
 
   const wasEmpty = !regenerate && conversation.messages.length === 0;
 
-  const chatHistory: ChatMessage[] = conversation.messages.map((m) => ({
-    role: m.role === "USER" ? "user" : "assistant",
-    content: m.content,
+  // Prior turns, including their attachments, so the model can still see earlier images/files.
+  const geminiHistory = conversation.messages.map((m) => ({
+    role: m.role === "USER" ? "user" : "model",
+    parts: toParts(m.content, m.attachments),
   }));
-
-  if (!regenerate) {
-    chatHistory.push({ role: "user", content: message.trim() });
-  }
+  const messageParts = toParts(message, attachments);
 
   const encode = (obj: StreamResponse) =>
     new TextEncoder().encode(`data: ${JSON.stringify(obj)}\n\n`);
@@ -131,11 +183,6 @@ export async function POST(request: Request) {
       let fullContent = "";
 
       try {
-        const geminiHistory = chatHistory.slice(0, -1).map((m) => ({
-          role: m.role === "user" ? "user" : "model",
-          parts: [{ text: m.content }],
-        }));
-
         const chat = gemini.chats.create({
           model: GEMINI_MODEL,
           config: {
@@ -146,22 +193,9 @@ export async function POST(request: Request) {
           history: geminiHistory,
         });
 
-        // Build multimodal message parts
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const messageParts: any[] = [{ text: message.trim() }];
-        for (const att of attachments) {
-          if (att.mimeType.startsWith("image/")) {
-            messageParts.push({ inlineData: { mimeType: att.mimeType, data: att.data } });
-          } else if (att.mimeType === "text/plain") {
-            messageParts.push({
-              text: `\n\n[첨부 파일: ${att.fileName}]\n${Buffer.from(att.data, "base64").toString("utf-8")}`,
-            });
-          }
-        }
-
         const geminiResponse = await sendWithRetry(() =>
           chat.sendMessageStream({
-            message: attachments.length > 0 ? messageParts : message.trim(),
+            message: messageParts,
           })
         );
 
@@ -188,7 +222,8 @@ export async function POST(request: Request) {
         });
 
         if (wasEmpty && fullContent) {
-          generateTitle(conversationId, message.trim()).catch(console.error);
+          generateTitle(conversationId, message || attachments.map((a) => a.fileName).join(", "))
+            .catch(console.error);
         }
 
         controller.enqueue(encode({ type: "done", conversationId }));
