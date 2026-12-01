@@ -16,12 +16,15 @@ model User {
   emailVerified DateTime?
   image         String?
   passwordHash  String?        // Credentials 사용자만, OAuth는 null
+  isGuest       Boolean        @default(false) // 게스트 체험 계정 (만료 후 정리 대상)
   accounts      Account[]
   sessions      Session[]
   conversations Conversation[]
   chatUsages    ChatUsage[]
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
+
+  @@index([isGuest, createdAt])
 }
 
 // One row per model call (send or regenerate); used for rolling 24h rate limits.

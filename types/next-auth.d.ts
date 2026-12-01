@@ -5,12 +5,22 @@ declare module 'next-auth' {
   interface Session {
     user: {
       id: string;
+      isGuest?: boolean;
+      /** Epoch ms when a guest session ends. */
+      guestExpiresAt?: number;
     } & DefaultSession['user'];
+  }
+
+  interface User {
+    isGuest?: boolean;
   }
 }
 
 declare module 'next-auth/jwt' {
   interface JWT extends DefaultJWT {
-    id: string;
+    /** Missing once a guest session has expired. */
+    id?: string;
+    isGuest?: boolean;
+    guestExpiresAt?: number;
   }
 }

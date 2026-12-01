@@ -4,6 +4,7 @@ import CredentialsProvider from 'next-auth/providers/credentials';
 import GitHubProvider from 'next-auth/providers/github';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
+import { createGuestUser, GUEST_SESSION_MS } from '@/lib/guest';
 
 // ---------------------------------------------------------------------------
 // Custom Prisma Adapter (Prisma 7 호환, @next-auth/prisma-adapter 미사용)
@@ -113,17 +114,38 @@ export const authOptions: AuthOptions = {
         return { id: user.id, email: user.email, name: user.name, image: user.image };
       },
     }),
+    // "게스트로 체험하기": creates a throwaway account so visitors can try the app without
+    // signing up. Guests get a lower usage limit (lib/rateLimit.ts) and expire after 24h.
+    CredentialsProvider({
+      id: 'guest',
+      name: 'guest',
+      credentials: {},
+      async authorize() {
+        const user = await createGuestUser();
+        return { id: user.id, email: user.email, name: user.name, image: null, isGuest: true };
+      },
+    }),
   ],
   callbacks: {
     async jwt({ token, user }) {
       if (user) {
         token.id = user.id;
+        if (user.isGuest) {
+          token.isGuest = true;
+          token.guestExpiresAt = Date.now() + GUEST_SESSION_MS;
+        }
+      }
+      // An expired guest token loses its user id, so middleware and pages treat it as signed out.
+      if (token.isGuest && (token.guestExpiresAt ?? 0) < Date.now()) {
+        delete token.id;
       }
       return token;
     },
     async session({ session, token }) {
       if (session.user && token.id) {
         session.user.id = token.id;
+        session.user.isGuest = token.isGuest === true;
+        if (token.isGuest) session.user.guestExpiresAt = token.guestExpiresAt;
       }
       return session;
     },

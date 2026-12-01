@@ -125,7 +125,16 @@ export function ConversationHeader({
               'absolute top-full right-0 mt-2 w-52 rounded-xl z-40',
               'bg-surface border border-[var(--border-subtle)] shadow-lg overflow-hidden'
             )}>
-              {session?.user?.email && (
+              {session?.user?.isGuest ? (
+                <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]">
+                  <p className="text-xs font-medium text-foreground">게스트 체험 중</p>
+                  <p className="text-xs text-muted mt-0.5">
+                    {session.user.guestExpiresAt
+                      ? `${new Date(session.user.guestExpiresAt).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}까지 사용 가능`
+                      : '24시간 동안 사용 가능'}
+                  </p>
+                </div>
+              ) : session?.user?.email && (
                 <div className="px-4 py-2.5 border-b border-[var(--border-subtle)]">
                   <p className="text-xs text-muted truncate">{session.user.email}</p>
                 </div>

@@ -11,6 +11,8 @@ function readLimit(name: string, fallback: number): number {
 
 /** Per-user model calls per rolling 24h. `0` disables the limit. */
 export const USER_DAILY_LIMIT = readLimit("USER_DAILY_LIMIT", 30);
+/** Per-guest model calls per rolling 24h (guest trial accounts). `0` disables the limit. */
+export const GUEST_DAILY_LIMIT = readLimit("GUEST_DAILY_LIMIT", 10);
 /** Model calls per rolling 24h across all users (guards against sign-up farming). `0` disables. */
 export const GLOBAL_DAILY_LIMIT = readLimit("GLOBAL_DAILY_LIMIT", 500);
 
@@ -20,11 +22,12 @@ export type UsageCheck = { ok: true } | { ok: false; error: string };
  * Checks the rolling 24h limits and, if allowed, records one usage for the user.
  * Concurrent requests can overshoot by a request or two, which is fine for a demo budget guard.
  */
-export async function consumeChatUsage(userId: string): Promise<UsageCheck> {
+export async function consumeChatUsage(userId: string, isGuest = false): Promise<UsageCheck> {
   const since = new Date(Date.now() - WINDOW_MS);
+  const userLimit = isGuest ? GUEST_DAILY_LIMIT : USER_DAILY_LIMIT;
 
   const [userCount, globalCount] = await Promise.all([
-    USER_DAILY_LIMIT > 0
+    userLimit > 0
       ? prisma.chatUsage.count({ where: { userId, createdAt: { gte: since } } })
       : Promise.resolve(0),
     GLOBAL_DAILY_LIMIT > 0
@@ -32,10 +35,12 @@ export async function consumeChatUsage(userId: string): Promise<UsageCheck> {
       : Promise.resolve(0),
   ]);
 
-  if (USER_DAILY_LIMIT > 0 && userCount >= USER_DAILY_LIMIT) {
+  if (userLimit > 0 && userCount >= userLimit) {
     return {
       ok: false,
-      error: `24시간 사용 한도(${USER_DAILY_LIMIT}회)를 모두 사용했습니다. 나중에 다시 시도해주세요.`,
+      error: isGuest
+        ? `게스트 체험 한도(${userLimit}회)를 모두 사용했습니다. 회원가입하면 더 사용할 수 있습니다.`
+        : `24시간 사용 한도(${userLimit}회)를 모두 사용했습니다. 나중에 다시 시도해주세요.`,
     };
   }
   if (GLOBAL_DAILY_LIMIT > 0 && globalCount >= GLOBAL_DAILY_LIMIT) {

@@ -1,4 +1,9 @@
-export { default } from 'next-auth/middleware';
+import { withAuth } from 'next-auth/middleware';
+
+export default withAuth({
+  // Require a user id, not just a token: an expired guest token keeps no id (lib/auth.ts).
+  callbacks: { authorized: ({ token }) => Boolean(token?.id) },
+});
 
 export const config = {
   matcher: [

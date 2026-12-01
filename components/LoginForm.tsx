@@ -14,6 +14,7 @@ export function LoginForm() {
   const [name, setName] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [guestLoading, setGuestLoading] = useState(false);
 
   function switchTab(next: Tab) {
     setTab(next);
@@ -28,6 +29,19 @@ export function LoginForm() {
     setLoading(false);
     if (result?.error) {
       setError('이메일 또는 비밀번호가 올바르지 않습니다.');
+    } else {
+      router.push('/');
+      router.refresh();
+    }
+  }
+
+  async function handleGuest() {
+    setGuestLoading(true);
+    setError('');
+    const result = await signIn('guest', { redirect: false });
+    if (result?.error) {
+      setGuestLoading(false);
+      setError('게스트 체험을 시작하지 못했습니다. 다시 시도해주세요.');
     } else {
       router.push('/');
       router.refresh();
@@ -127,6 +141,18 @@ export function LoginForm() {
         <span className="text-xs text-gray-400">또는</span>
         <hr className="flex-1 border-gray-200 dark:border-gray-700" />
       </div>
+
+      <button
+        type="button"
+        onClick={handleGuest}
+        disabled={guestLoading || loading}
+        className="w-full rounded-lg py-2 mb-2 text-sm font-medium border border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/40 disabled:opacity-50 transition-colors"
+      >
+        {guestLoading ? '준비 중...' : '가입 없이 게스트로 체험하기'}
+      </button>
+      <p className="mb-3 text-center text-xs text-gray-500 dark:text-gray-400">
+        게스트는 10회까지 사용할 수 있고, 대화는 24시간 뒤 사용할 수 없게 됩니다.
+      </p>
 
       <button
         type="button"

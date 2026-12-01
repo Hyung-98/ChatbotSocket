@@ -35,7 +35,8 @@ Single Next.js 14 App Router application (no monorepo). All API logic lives in R
 - [lib/prisma.ts](lib/prisma.ts) — singleton `PrismaClient` (cached on `globalThis` to survive hot-reloads)
 - [lib/google.ts](lib/google.ts) — singleton `GoogleGenAI` client; exports `GEMINI_MODEL` (`gemini-3-flash-preview`) and `gemini` instance. Throws at module load if `GEMINI_API_KEY` is absent. This is the only model provider.
 - [lib/attachments.ts](lib/attachments.ts) — attachment limits (accepted MIME types, max 5 files, 3MB total) shared by `ChatInput` and `/api/chat`; the server re-validates using the decoded size
-- [lib/auth.ts](lib/auth.ts) — NextAuth `authOptions` (Credentials + GitHub OAuth providers)
+- [lib/auth.ts](lib/auth.ts) — NextAuth `authOptions` (Credentials, GitHub OAuth, and a `guest` Credentials provider). JWT carries `isGuest`/`guestExpiresAt`; an expired guest token drops `id`, and [middleware.ts](middleware.ts) requires `token.id`
+- [lib/guest.ts](lib/guest.ts) — creates guest users (`isGuest = true`, 24h session) and deletes guests older than 48h with their conversations (Conversation FK is SET NULL, so they are deleted explicitly)
 
 **Types** ([lib/types.ts](lib/types.ts)):
 - `ChatMessage` — `{ role: 'user'|'assistant', content }` — chat history shape
@@ -47,7 +48,7 @@ Single Next.js 14 App Router application (no monorepo). All API logic lives in R
 Models in [prisma/schema.prisma](prisma/schema.prisma):
 
 **App models:**
-- `User` (cuid PK, email unique, optional `passwordHash` for credentials auth) → has many `Conversation`, `Account`, `Session`
+- `User` (cuid PK, email unique, optional `passwordHash` for credentials auth, `isGuest` for guest trial accounts) → has many `Conversation`, `Account`, `Session`
 - `Conversation` (title, optional `systemPrompt`, optional `userId` FK) → has many `Message`; indexed on `userId`, `createdAt`, `updatedAt`
 - `Message` (conversationId FK, `Role` enum: USER/ASSISTANT/SYSTEM, text content); indexed on `conversationId` and `createdAt`
 
@@ -71,6 +72,7 @@ Copy `.env.example` to `.env`:
 | `NEXTAUTH_SECRET` | NextAuth encryption key (`openssl rand -base64 32`) |
 | `NEXTAUTH_URL` | App URL (local: `http://localhost:3100`, prod: the Vercel production URL) |
 | `USER_DAILY_LIMIT` | Optional. Model calls per user per rolling 24h (default 30, `0` = off) — see [lib/rateLimit.ts](lib/rateLimit.ts) |
+| `GUEST_DAILY_LIMIT` | Optional. Model calls per guest per rolling 24h (default 10, `0` = off) |
 | `GLOBAL_DAILY_LIMIT` | Optional. Model calls across all users per rolling 24h (default 500, `0` = off) |
 | `DATABASE_URL_UNPOOLED` | Optional. Direct DB URL used by the Prisma CLI for migrations (Neon on Vercel sets it) |
 | `GITHUB_CLIENT_ID` | GitHub OAuth App client ID (for GitHub login) |

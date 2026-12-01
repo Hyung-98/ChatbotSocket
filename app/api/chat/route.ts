@@ -141,7 +141,7 @@ export async function POST(request: Request) {
     attachments = lastUser.attachments;
   }
 
-  const usage = await consumeChatUsage(session.user.id);
+  const usage = await consumeChatUsage(session.user.id, session.user.isGuest === true);
   if (!usage.ok) return jsonError(usage.error, 429);
 
   if (!regenerate) {
