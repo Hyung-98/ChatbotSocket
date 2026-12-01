@@ -2,7 +2,7 @@
 
 Claude API와 Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니다.
 
-**프로덕션:** [https://chatbotsocket-production.up.railway.app](https://chatbotsocket-production.up.railway.app)
+**데모:** _Vercel 배포 후 URL 추가 예정_ — 회원가입 후 바로 사용할 수 있으며, 데모 비용 보호를 위해 계정당 24시간 30회로 사용량이 제한됩니다.
 
 ## 기술 스택
 
@@ -12,8 +12,8 @@ Claude API와 Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션
 | AI | Anthropic Claude API (`claude-sonnet-4-20250514`), Google Gemini API (`gemini-2.5-flash`) |
 | Database | PostgreSQL + Prisma 7 ORM (`@prisma/adapter-pg`) |
 | 실시간 스트리밍 | Server-Sent Events (SSE) |
-| 인프라 | Railway, Docker |
-| CI/CD | GitHub Actions (lint → build → push to ghcr.io → deploy) |
+| 인프라 | Vercel, Neon PostgreSQL (Docker 이미지도 제공) |
+| CI/CD | GitHub Actions (lint → Docker build → ghcr.io), Vercel GitHub 연동 자동 배포 |
 
 ## 주요 기능
 
@@ -22,6 +22,12 @@ Claude API와 Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션
 - 여러 대화 세션 관리 (상단 드롭다운 전환)
 - 첫 메시지 기반 대화 제목 자동 생성
 - 대화별 시스템 프롬프트 설정 (AI 역할 커스터마이징)
+- 이미지·텍스트 파일 첨부 (멀티모달, 합계 3MB)
+- 답변 재생성 (실패 시 기존 답변 보존)
+- 대화 검색, 라이트/다크 테마 전환
+- 이메일 회원가입 및 GitHub OAuth 로그인
+- Gemini 503 과부하 시 자동 재시도(지수 백오프) 및 오류 배너
+- 사용량 제한: 계정당 24시간 30회, 서비스 전체 24시간 500회 (환경 변수로 조정)
 
 ## 프로젝트 구조
 
@@ -58,7 +64,7 @@ Claude API와 Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션
 ├── prisma/
 │   └── schema.prisma            # DB 스키마
 ├── prisma.config.ts             # Prisma 7 설정 파일
-├── railway.json                 # Railway 빌드·배포 설정
+├── railway.json                 # (선택) Railway/Docker 배포 설정
 │
 └── .github/workflows/ci.yml    # CI/CD 파이프라인
 ```
@@ -142,7 +148,7 @@ docker start chatbot-postgres
 ### 4. 데이터베이스 스키마 적용
 
 ```bash
-npm run db:push      # 스키마를 DB에 적용
+npm run db:deploy    # 마이그레이션 적용 (prisma/migrations)
 npm run db:generate  # Prisma 클라이언트 재생성
 ```
 
@@ -162,39 +168,38 @@ npm run build        # 프로덕션 빌드
 npm run start        # 프로덕션 서버 실행
 npm run lint         # ESLint 실행
 
-npm run db:push      # 스키마 변경사항을 DB에 반영 (개발용)
-npm run db:migrate   # 마이그레이션 파일 생성 및 적용 (프로덕션용)
+npm run db:migrate   # 스키마 변경 시 마이그레이션 파일 생성 및 적용
+npm run db:deploy    # 기존 마이그레이션 적용 (배포 시 자동 실행)
+npm run db:push      # 마이그레이션 없이 스키마만 반영 (실험용)
 npm run db:generate  # Prisma 클라이언트 재생성
 npm run db:studio    # Prisma Studio GUI 실행
 ```
 
 ## CI/CD 파이프라인
 
-GitHub Actions를 통해 자동화됩니다:
-
 ```
 push to main
-  └─ Lint
-       └─ Build & Push Docker image → ghcr.io
-            └─ Trigger Railway deploy webhook (자동)
+  ├─ GitHub Actions: Lint → Docker 이미지 빌드 → ghcr.io 푸시
+  └─ Vercel: npm run vercel-build (prisma generate → migrate deploy → next build) → 프로덕션 배포
 ```
 
-| 단계 | 설명 |
-|---|---|
-| Lint | ESLint 검사 |
-| Build & Push | Docker 이미지 빌드 후 ghcr.io 푸시 |
-| Deploy | Railway 웹훅 자동 트리거 |
+PR을 열면 Vercel이 미리보기(Preview) 배포를 따로 만듭니다.
 
-배포 트리거: main 브랜치 push → 자동 배포 (수동 트리거 불필요)
+## 배포 (Vercel + Neon)
 
-## 프로덕션 인프라
+1. [Vercel](https://vercel.com)에서 **Add New → Project** → 이 GitHub 레포 Import (Framework: Next.js, 설정 변경 불필요 — `vercel-build` 스크립트가 자동 사용됨)
+2. 프로젝트 **Storage → Create Database → Neon (Postgres)** 연결 → `DATABASE_URL`, `DATABASE_URL_UNPOOLED`가 자동 주입됨
+3. **Settings → Environment Variables**에 추가:
+   - `GEMINI_API_KEY`, `ANTHROPIC_API_KEY`
+   - `NEXTAUTH_SECRET` (`openssl rand -base64 32`)
+   - `NEXTAUTH_URL` = 프로덕션 주소 (예: `https://<프로젝트>.vercel.app`)
+   - (선택) `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` — GitHub OAuth App의 callback URL을 `https://<프로젝트>.vercel.app/api/auth/callback/github`로 설정
+   - (선택) `USER_DAILY_LIMIT`(기본 30), `GLOBAL_DAILY_LIMIT`(기본 500) — `0`이면 제한 해제
+4. **Deployments → Redeploy**로 환경 변수 반영
 
-| 항목 | 값 |
-|---|---|
-| 플랫폼 | Railway (railway.app) |
-| URL | [https://chatbotsocket-production.up.railway.app](https://chatbotsocket-production.up.railway.app) |
-| DB | Railway PostgreSQL 플러그인 (자동 주입) |
-| 컨테이너 레지스트리 | `ghcr.io/hyung-98/chatbotsocket` |
+> Gemini 콘솔(Google Cloud Billing)에서 예산 알림을 함께 설정해 두는 것을 권장합니다.
+
+Docker로 직접 호스팅할 경우 `Dockerfile`(runner 스테이지)과 `railway.json`을 그대로 사용할 수 있습니다.
 
 ## 아키텍처 메모
 

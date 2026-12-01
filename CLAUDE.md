@@ -12,8 +12,11 @@ npm run lint         # ESLint
 npm run db:generate  # Regenerate Prisma client after schema changes
 npm run db:push      # Apply schema to DB without migration history
 npm run db:migrate   # Create and apply a named migration
+npm run db:deploy    # Apply existing migrations (what production runs)
 npm run db:studio    # Open Prisma Studio GUI
 ```
+
+Schema changes must ship with a migration in `prisma/migrations/` (production runs `prisma migrate deploy`); don't rely on `db:push`.
 
 > **Windows note:** `localhost` resolves to IPv6 (`::1`) on this machine but Postgres listens on IPv4. Always use `127.0.0.1` in `DATABASE_URL` (e.g. `postgresql://postgres:postgres@127.0.0.1:5432/ai_chatbot`).
 
@@ -41,7 +44,7 @@ Single Next.js 14 App Router application (no monorepo). All API logic lives in R
 
 ## Database Schema
 
-Six models in [prisma/schema.prisma](prisma/schema.prisma):
+Models in [prisma/schema.prisma](prisma/schema.prisma):
 
 **App models:**
 - `User` (cuid PK, email unique, optional `passwordHash` for credentials auth) → has many `Conversation`, `Account`, `Session`
@@ -52,6 +55,8 @@ Six models in [prisma/schema.prisma](prisma/schema.prisma):
 - `Account` — OAuth provider accounts linked to a User
 - `Session` — active sessions
 - `VerificationToken` — email verification tokens
+
+**Other:** `Attachment` (message files, base64 in DB, cascade from `Message`), `ChatUsage` (one row per model call, for rate limiting; cascade from `User`)
 
 Cascade deletes: User → Conversation → Message. User → Account, Session.
 
@@ -65,7 +70,10 @@ Copy `.env.example` to `.env`:
 | `ANTHROPIC_API_KEY` | Claude API key (required at module load — see [lib/anthropic.ts](lib/anthropic.ts)) |
 | `GEMINI_API_KEY` | Google Gemini API key (required at module load — see [lib/google.ts](lib/google.ts)) |
 | `NEXTAUTH_SECRET` | NextAuth encryption key (`openssl rand -base64 32`) |
-| `NEXTAUTH_URL` | App URL (local: `http://localhost:3100`, prod: Railway URL) |
+| `NEXTAUTH_URL` | App URL (local: `http://localhost:3100`, prod: the Vercel production URL) |
+| `USER_DAILY_LIMIT` | Optional. Model calls per user per rolling 24h (default 30, `0` = off) — see [lib/rateLimit.ts](lib/rateLimit.ts) |
+| `GLOBAL_DAILY_LIMIT` | Optional. Model calls across all users per rolling 24h (default 500, `0` = off) |
+| `DATABASE_URL_UNPOOLED` | Optional. Direct DB URL used by the Prisma CLI for migrations (Neon on Vercel sets it) |
 | `GITHUB_CLIENT_ID` | GitHub OAuth App client ID (for GitHub login) |
 | `GITHUB_CLIENT_SECRET` | GitHub OAuth App client secret (for GitHub login) |
 
@@ -83,18 +91,15 @@ Copy `.env.example` to `.env`:
 
 ## Deployment
 
-Production runs on **Railway** (railway.app).
+Production runs on **Vercel** with a **Neon** Postgres database.
 
-- [railway.json](railway.json) — build target (`runner` stage of Dockerfile) and deploy config
-- Environment variables are set in the Railway dashboard; `DATABASE_URL` and `PORT` are auto-injected by Railway
-- DB migrations run automatically via `preDeployCommand: prisma migrate deploy` before each deploy
-- CI/CD: GitHub Actions runs lint → build → pushes runner image to GHCR → triggers Railway deploy webhook on `main` push
-- Add `RAILWAY_DEPLOY_WEBHOOK` to GitHub repo Secrets (Railway dashboard → Settings → Deploy Webhook)
-
-**First-time Railway setup:**
-1. Create project → add PostgreSQL plugin → connect GitHub repo
-2. Set env vars in Railway dashboard (see `.env.example` for required keys; skip `DATABASE_URL` and `PORT`)
-3. Add `RAILWAY_DEPLOY_WEBHOOK` secret to GitHub repo Settings → Secrets → Actions
+- Vercel builds with the `vercel-build` script: `prisma generate && prisma migrate deploy && next build`, so migrations apply on every deploy
+- Vercel's GitHub integration deploys `main` to production and every PR to a preview URL; GitHub Actions only runs lint + Docker image build (GHCR)
+- The Neon integration injects `DATABASE_URL` (pooled, used at runtime) and `DATABASE_URL_UNPOOLED` (used by [prisma.config.ts](prisma.config.ts) for migrations)
+- Other env vars are set in Vercel → Settings → Environment Variables; set `NEXTAUTH_URL` to the production URL so GitHub OAuth callbacks match
+- `POST /api/chat` sets `maxDuration = 60`; attachments are capped at 3MB total client-side to stay under Vercel's 4.5MB request body limit
+- Public-demo cost guard: [lib/rateLimit.ts](lib/rateLimit.ts) records a `ChatUsage` row per model call and returns 429 past the per-user / global rolling-24h limits
+- [Dockerfile](Dockerfile) + [railway.json](railway.json) remain for self-hosting as a container
 
 ## Styling
 
