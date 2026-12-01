@@ -1,7 +1,8 @@
 'use client';
 
 import { useState, useCallback, useRef, useEffect } from 'react';
-import type { Message, StreamResponse, AttachmentInput } from '@/lib/types';
+import type { Message, AttachmentInput } from '@/lib/types';
+import { createSseParser } from '@/lib/sse';
 
 const GENERIC_ERROR = '오류가 발생했습니다. 다시 시도해주세요.';
 
@@ -70,21 +71,11 @@ export function useChat(
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
-      let buffer = '';
+      const parser = createSseParser();
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const line of lines) {
-          if (!line.startsWith('data: ')) continue;
-          const jsonStr = line.slice(6).trim();
-          if (!jsonStr) continue;
-          let event: StreamResponse;
-          try {
-            event = JSON.parse(jsonStr);
-          } catch { continue; /* skip malformed */ }
+        for (const event of parser.push(decoder.decode(value, { stream: true }))) {
           if (event.type === 'content' && event.content) {
             content += event.content;
             setStreamingContent(content);
