@@ -36,6 +36,8 @@ Single Next.js 14 App Router application (no monorepo). All API logic lives in R
 - [lib/google.ts](lib/google.ts) — singleton `GoogleGenAI` client; exports `GEMINI_MODEL` (env `GEMINI_MODEL`, default `gemini-3.5-flash-lite`) and `gemini` instance. Throws at module load if `GEMINI_API_KEY` is absent. This is the only model provider.
 - [lib/attachments.ts](lib/attachments.ts) — attachment limits (accepted MIME types, max 5 files, 3MB total) shared by `ChatInput` and `/api/chat`; the server re-validates using the decoded size
 - [lib/auth.ts](lib/auth.ts) — NextAuth `authOptions` (Credentials, GitHub OAuth, and a `guest` Credentials provider). JWT carries `isGuest`/`guestExpiresAt`; an expired guest token drops `id`, and [middleware.ts](middleware.ts) requires `token.id`
+- [lib/authCookies.ts](lib/authCookies.ts) — single source for the session cookie name (`useSecureCookies` in `authOptions` and `cookies.sessionToken` in [middleware.ts](middleware.ts)). Don't let them diverge: on Vercel NextAuth's server side always uses `__Secure-` cookies, and a middleware reading the other name causes an infinite `/` ↔ `/login` redirect loop
+- [lib/session.ts](lib/session.ts) — `requireUserId()` for server pages: redirects to `/login` without a session, and to `/api/session/clear` when the session's user no longer exists (DB reset, deleted guest), since a JWT outlives its user and Server Components can't clear cookies
 - [lib/guest.ts](lib/guest.ts) — creates guest users (`isGuest = true`, 24h session) and deletes guests older than 48h with their conversations (Conversation FK is SET NULL, so they are deleted explicitly)
 
 **Types** ([lib/types.ts](lib/types.ts)):
@@ -84,6 +86,7 @@ Copy `.env.example` to `.env`:
 
 - `GET /api/health` — health check; returns `{ status: 'ok' }` (used by Railway healthcheck)
 - `POST /api/auth/signup` — register with email + password; returns `{ id, email }`
+- `GET /api/session/clear` — clears the session cookie if its user no longer exists, then redirects to `/login` (a valid session is left alone and redirected to `/`)
 - `GET|POST /api/auth/[...nextauth]` — NextAuth session endpoints (login, logout, OAuth callback)
 - `POST /api/chat` — send a message; returns SSE stream of `StreamResponse` chunks
 - `GET /api/conversations` — list conversations (auth required)

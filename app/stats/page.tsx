@@ -1,8 +1,6 @@
 import Link from 'next/link';
-import { redirect } from 'next/navigation';
-import { getServerSession } from 'next-auth/next';
 import { ArrowLeft, AlertCircle } from 'lucide-react';
-import { authOptions } from '@/lib/auth';
+import { requireUserId } from '@/lib/session';
 import { getStats, parseRange, RANGES, INPUT_USD_PER_M, OUTPUT_USD_PER_M, type RangeKey } from '@/lib/stats';
 import { CallsChart, LatencyChart, Legend } from '@/components/stats/charts';
 import { bucketLabel, formatMs } from '@/lib/statsFormat';
@@ -45,8 +43,7 @@ const th = 'px-3 py-2 text-left text-xs font-medium text-muted whitespace-nowrap
 const td = 'px-3 py-2 text-xs text-foreground whitespace-nowrap tabular-nums';
 
 export default async function StatsPage({ searchParams }: { searchParams: { range?: string } }) {
-  const session = await getServerSession(authOptions);
-  if (!session?.user?.id) redirect('/login');
+  await requireUserId();
 
   const range: RangeKey = parseRange(searchParams.range);
   const stats = await getStats(range);

@@ -5,6 +5,7 @@ import GitHubProvider from 'next-auth/providers/github';
 import bcrypt from 'bcryptjs';
 import { prisma } from '@/lib/prisma';
 import { createGuestUser, GUEST_SESSION_MS } from '@/lib/guest';
+import { USE_SECURE_COOKIES } from '@/lib/authCookies';
 
 // ---------------------------------------------------------------------------
 // Custom Prisma Adapter (Prisma 7 호환, @next-auth/prisma-adapter 미사용)
@@ -89,6 +90,8 @@ function buildPrismaAdapter(): Adapter {
 export const authOptions: AuthOptions = {
   adapter: buildPrismaAdapter(),
   session: { strategy: 'jwt' }, // CredentialsProvider는 JWT 전략 필요
+  // Must match the middleware's cookie name; see lib/authCookies.ts.
+  useSecureCookies: USE_SECURE_COOKIES,
   providers: [
     GitHubProvider({
       clientId: process.env.GITHUB_CLIENT_ID!,

@@ -109,6 +109,7 @@ User          id, email(unique), name?, passwordHash?(이메일 가입만), imag
 | `PATCH` | `/api/conversations/:id` | 제목 또는 시스템 프롬프트 수정 |
 | `DELETE` | `/api/conversations/:id` | 대화 삭제 (메시지 cascade) |
 | `POST` | `/api/auth/signup` | 이메일 회원가입 |
+| `GET` | `/api/session/clear` | DB에 없는 사용자의 세션을 정리하고 로그인 화면으로 이동 (DB 초기화 등) |
 | `GET` | `/api/health` | 헬스 체크 |
 
 ## 설치 및 실행
@@ -202,7 +203,7 @@ PR을 열면 Vercel이 미리보기(Preview) 배포를 따로 만듭니다.
 3. **Settings → Environment Variables**에 추가:
    - `GEMINI_API_KEY`
    - `NEXTAUTH_SECRET` (`openssl rand -base64 32`)
-   - `NEXTAUTH_URL` = 프로덕션 주소 (예: `https://<프로젝트>.vercel.app`)
+   - `NEXTAUTH_URL` = 프로덕션 주소 (예: `https://<프로젝트>.vercel.app`). 로컬 값(`http://localhost:3100`)을 그대로 넣지 마세요. 세션 쿠키 이름은 `lib/authCookies.ts`가 Vercel에서 항상 https 기준으로 맞추지만, OAuth 콜백 주소는 이 값을 따릅니다
    - (선택) `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET` — GitHub OAuth App의 callback URL을 `https://<프로젝트>.vercel.app/api/auth/callback/github`로 설정
    - (선택) `USER_DAILY_LIMIT`(기본 30), `GUEST_DAILY_LIMIT`(기본 10), `GLOBAL_DAILY_LIMIT`(기본 500) — `0`이면 제한 해제
    - (선택) `GEMINI_MODEL`(기본 `gemini-3.5-flash-lite`) — 답변과 제목 생성에 쓰는 모델
