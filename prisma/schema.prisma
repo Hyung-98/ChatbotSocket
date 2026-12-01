@@ -36,7 +36,7 @@ model ChatUsage {
   createdAt    DateTime @default(now())
   kind         String   @default("chat") // chat | regenerate
   model        String?
-  status       String   @default("pending") // pending | success | error | unknown (rows from before metrics)
+  status       String   @default("pending") // pending | success | error | stopped (by the user) | unknown (rows from before metrics)
   errorCode    String? // UNAVAILABLE | QUOTA_EXCEEDED | CLIENT_ABORTED | INTERNAL
   inputTokens  Int?
   outputTokens Int? // response + reasoning tokens

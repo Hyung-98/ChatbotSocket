@@ -57,7 +57,7 @@ export function ChatInterface({ initialConversation }: Props) {
     [currentConversation.id, updateConversationTitle]
   );
 
-  const { messages, isStreaming, streamingContent, error, clearError, sendMessage, regenerate, resetMessages } = useChat(
+  const { messages, isStreaming, streamingContent, error, clearError, failedDraft, sendMessage, regenerate, stop, resetMessages } = useChat(
     currentConversation.id,
     currentConversation.messages,
     { onTitleGenerated: handleTitleGenerated }
@@ -262,7 +262,7 @@ export function ChatInterface({ initialConversation }: Props) {
           </button>
         </div>
       )}
-      <ChatInput onSend={sendMessage} disabled={isStreaming} />
+      <ChatInput onSend={sendMessage} disabled={isStreaming} onStop={stop} restoreDraft={failedDraft} />
     </div>
   );
 }

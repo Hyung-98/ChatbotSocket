@@ -34,6 +34,8 @@ export interface StatsSummary {
   calls: number;
   success: number;
   errors: number;
+  /** Stopped by the user; counted as calls, not as errors. */
+  stopped: number;
   retried: number;
   ttftP50: number | null;
   ttftP95: number | null;
@@ -82,7 +84,7 @@ export async function getStats(range: RangeKey): Promise<Stats> {
   const { interval, bucket, buckets } = RANGES[range];
   const since = Prisma.sql`(now() AT TIME ZONE 'UTC') - ${interval}::interval`;
   // Only finished calls count; "pending" (in flight) and "unknown" (pre-metrics) rows are excluded.
-  const finished = Prisma.sql`"status" IN ('success', 'error')`;
+  const finished = Prisma.sql`"status" IN ('success', 'error', 'stopped')`;
 
   const [summaryRows, bucketRows, errorRows, recentRows] = await Promise.all([
     prisma.$queryRaw<Record<string, unknown>[]>`
@@ -90,9 +92,10 @@ export async function getStats(range: RangeKey): Promise<Stats> {
         count(*) AS calls,
         count(*) FILTER (WHERE "status" = 'success') AS success,
         count(*) FILTER (WHERE "status" = 'error') AS errors,
+        count(*) FILTER (WHERE "status" = 'stopped') AS stopped,
         count(*) FILTER (WHERE "retries" > 0) AS retried,
-        percentile_cont(0.5) WITHIN GROUP (ORDER BY "ttftMs") FILTER (WHERE "status" = 'success') AS ttft_p50,
-        percentile_cont(0.95) WITHIN GROUP (ORDER BY "ttftMs") FILTER (WHERE "status" = 'success') AS ttft_p95,
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY "ttftMs") FILTER (WHERE "status" IN ('success', 'stopped')) AS ttft_p50,
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY "ttftMs") FILTER (WHERE "status" IN ('success', 'stopped')) AS ttft_p95,
         percentile_cont(0.5) WITHIN GROUP (ORDER BY "durationMs") FILTER (WHERE "status" = 'success') AS dur_p50,
         percentile_cont(0.95) WITHIN GROUP (ORDER BY "durationMs") FILTER (WHERE "status" = 'success') AS dur_p95,
         coalesce(sum("inputTokens"), 0) AS input_tokens,
@@ -114,10 +117,10 @@ export async function getStats(range: RangeKey): Promise<Stats> {
       )
       SELECT
         s.bucket AT TIME ZONE ${TZ} AS start,
-        count(c.*) FILTER (WHERE c."status" = 'success') AS success,
+        count(c.*) FILTER (WHERE c."status" IN ('success', 'stopped')) AS success,
         count(c.*) FILTER (WHERE c."status" = 'error') AS errors,
-        percentile_cont(0.5) WITHIN GROUP (ORDER BY c."ttftMs") FILTER (WHERE c."status" = 'success') AS ttft_p50,
-        percentile_cont(0.95) WITHIN GROUP (ORDER BY c."ttftMs") FILTER (WHERE c."status" = 'success') AS ttft_p95
+        percentile_cont(0.5) WITHIN GROUP (ORDER BY c."ttftMs") FILTER (WHERE c."status" IN ('success', 'stopped')) AS ttft_p50,
+        percentile_cont(0.95) WITHIN GROUP (ORDER BY c."ttftMs") FILTER (WHERE c."status" IN ('success', 'stopped')) AS ttft_p95
       FROM series s
       LEFT JOIN calls c ON c.bucket = s.bucket
       GROUP BY s.bucket
@@ -129,7 +132,7 @@ export async function getStats(range: RangeKey): Promise<Stats> {
       GROUP BY 1
       ORDER BY 2 DESC`,
     prisma.chatUsage.findMany({
-      where: { createdAt: { gte: new Date(Date.now() - rangeMs(range)) }, status: { in: ["success", "error"] } },
+      where: { createdAt: { gte: new Date(Date.now() - rangeMs(range)) }, status: { in: ["success", "error", "stopped"] } },
       orderBy: { createdAt: "desc" },
       take: 15,
       select: {
@@ -150,6 +153,7 @@ export async function getStats(range: RangeKey): Promise<Stats> {
       calls: num(s.calls),
       success: num(s.success),
       errors: num(s.errors),
+      stopped: num(s.stopped),
       retried: num(s.retried),
       ttftP50: numOrNull(s.ttft_p50),
       ttftP95: numOrNull(s.ttft_p95),

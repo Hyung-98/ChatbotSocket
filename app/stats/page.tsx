@@ -51,7 +51,8 @@ export default async function StatsPage({ searchParams }: { searchParams: { rang
   const range: RangeKey = parseRange(searchParams.range);
   const stats = await getStats(range);
   const { summary: s, buckets } = stats;
-  const successRate = s.calls > 0 ? (s.success / s.calls) * 100 : null;
+  // A reply the user stopped is neither a success nor a failure of the service.
+  const successRate = s.success + s.errors > 0 ? (s.success / (s.success + s.errors)) * 100 : null;
 
   return (
     <main className="min-h-[100dvh] bg-background">
@@ -94,7 +95,10 @@ export default async function StatsPage({ searchParams }: { searchParams: { rang
           <Tile
             label="모델 호출"
             value={compact(s.calls)}
-            sub={s.retried > 0 ? `재시도 발생 ${s.retried.toLocaleString()}건` : '재시도 없음'}
+            sub={[
+              s.retried > 0 ? `재시도 ${s.retried.toLocaleString()}건` : '재시도 없음',
+              s.stopped > 0 ? `중지 ${s.stopped.toLocaleString()}건` : null,
+            ].filter(Boolean).join(' · ')}
           />
           <Tile
             label="성공률"
@@ -132,7 +136,7 @@ export default async function StatsPage({ searchParams }: { searchParams: { rang
         ) : (
           <>
             <div className="grid gap-4 md:grid-cols-2">
-              <Card title="모델 호출 수" subtitle={range === '24h' ? '시간별' : '일별'}>
+              <Card title="모델 호출 수" subtitle={`${range === '24h' ? '시간별' : '일별'} · 사용자가 중지한 답변은 성공에 포함`}>
                 <Legend
                   items={[
                     { label: '성공', color: 'var(--series-1)' },
@@ -147,7 +151,7 @@ export default async function StatsPage({ searchParams }: { searchParams: { rang
                   <CallsChart buckets={buckets} range={range} />
                 </div>
               </Card>
-              <Card title="첫 토큰까지 걸린 시간" subtitle="요청 수신부터 첫 글자 전송까지 · 성공한 호출만">
+              <Card title="첫 토큰까지 걸린 시간" subtitle="요청 수신부터 첫 글자 전송까지 · 오류 제외">
                 <Legend
                   items={[
                     { label: 'p50 (중앙값)', color: 'var(--series-1)', line: true },
@@ -230,6 +234,8 @@ export default async function StatsPage({ searchParams }: { searchParams: { rang
                             <td className={td}>
                               {r.status === 'success' ? (
                                 <span>성공{r.retries > 0 ? ` (재시도 ${r.retries})` : ''}</span>
+                              ) : r.status === 'stopped' ? (
+                                <span>사용자 중지</span>
                               ) : (
                                 <span className="inline-flex items-center gap-1">
                                   <AlertCircle size={12} className="text-[var(--status-critical)]" aria-hidden />

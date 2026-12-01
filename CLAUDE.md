@@ -29,7 +29,7 @@ Single Next.js 14 App Router application (no monorepo). All API logic lives in R
 2. Route handler validates attachments, persists the user message (and its attachments) to Postgres via Prisma, then calls the Gemini API with the full history including earlier attachments.
 3. Gemini streams tokens back via SSE (`StreamResponse` type). The route handler writes `data: {...}\n\n` chunks directly to a `ReadableStream`.
 4. Client-side hook reads the stream and appends tokens to the UI incrementally.
-5. On stream end, the assistant message is persisted.
+5. On stream end, the assistant message is persisted. If no reply was produced (error, or stopped before the first token), the route deletes the question it just saved and the client puts the text/attachments back into the input (`failedDraft`). The stop button aborts the fetch; the route notices (`request.signal` / stream `cancel()`), stops reading the model stream, saves the partial reply if any, and records the call as `stopped`.
 
 **Key singletons:**
 - [lib/prisma.ts](lib/prisma.ts) — singleton `PrismaClient` (cached on `globalThis` to survive hot-reloads)

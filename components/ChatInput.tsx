@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useRef, useCallback, type KeyboardEvent, type ChangeEvent } from 'react';
+import { useState, useRef, useCallback, useEffect, type KeyboardEvent, type ChangeEvent } from 'react';
 import { SendHorizontal, Square, Paperclip, X, FileText } from 'lucide-react';
 import type { AttachmentInput } from '@/lib/types';
+import type { FailedDraft } from '@/hooks/useChat';
 import { cn, fileToBase64 } from '@/lib/utils';
 import {
   ACCEPTED_MIME_TYPES,
@@ -15,14 +16,34 @@ const ACCEPTED = ACCEPTED_MIME_TYPES.join(',');
 
 interface Props {
   onSend: (message: string, attachments: AttachmentInput[]) => void;
+  /** True while a reply is streaming: input is locked and the send button becomes stop. */
   disabled: boolean;
+  onStop?: () => void;
+  /** A message that failed to send; put back into the input when it changes. */
+  restoreDraft?: FailedDraft | null;
 }
 
-export function ChatInput({ onSend, disabled }: Props) {
+export function ChatInput({ onSend, disabled, onStop, restoreDraft }: Props) {
   const [value, setValue] = useState('');
   const [pendingAttachments, setPendingAttachments] = useState<AttachmentInput[]>([]);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!restoreDraft) return;
+    setValue(restoreDraft.text);
+    setPendingAttachments(restoreDraft.attachments);
+    const el = textareaRef.current;
+    if (el) {
+      // Resize to the restored text once it has rendered, then put the cursor at the end.
+      requestAnimationFrame(() => {
+        el.style.height = 'auto';
+        el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      });
+    }
+  }, [restoreDraft]);
 
   const handleSend = useCallback(() => {
     if ((!value.trim() && pendingAttachments.length === 0) || disabled) return;
@@ -166,9 +187,10 @@ export function ChatInput({ onSend, disabled }: Props) {
             )}
           />
           <button
-            onClick={handleSend}
-            disabled={!canSend}
-            aria-label={disabled ? '생성 중' : '전송'}
+            onClick={disabled && onStop ? onStop : handleSend}
+            disabled={disabled ? !onStop : !canSend}
+            aria-label={disabled ? '답변 생성 중지' : '전송'}
+            title={disabled ? '답변 생성 중지' : undefined}
             className={cn(
               'rounded-xl w-11 h-11 flex items-center justify-center shrink-0',
               'bg-accent text-[var(--bg-surface)]',

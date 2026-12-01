@@ -150,8 +150,9 @@ export async function POST(request: Request) {
   if (!usage.ok) return jsonError(usage.error, 429);
   const usageId = usage.usageId;
 
+  let userMessageId: string | null = null;
   if (!regenerate) {
-    await prisma.message.create({
+    const created = await prisma.message.create({
       data: {
         conversationId,
         role: "USER",
@@ -169,7 +170,9 @@ export async function POST(request: Request) {
             }
           : {}),
       },
+      select: { id: true },
     });
+    userMessageId = created.id;
   }
 
   const wasEmpty = !regenerate && conversation.messages.length === 0;
@@ -184,13 +187,43 @@ export async function POST(request: Request) {
   const encode = (obj: StreamResponse) =>
     new TextEncoder().encode(`data: ${JSON.stringify(obj)}\n\n`);
 
+  // Set when the client goes away: the stop button aborts the fetch, or the tab closes.
+  let clientGone = request.signal.aborted;
+  request.signal.addEventListener("abort", () => { clientGone = true; });
+
+  /** Saves the reply, replacing the old one on regenerate, in one transaction. */
+  async function saveReply(content: string) {
+    await prisma.$transaction([
+      ...(replaceMessageId ? [prisma.message.deleteMany({ where: { id: replaceMessageId } })] : []),
+      prisma.message.create({ data: { conversationId, role: "ASSISTANT", content } }),
+      prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } }),
+    ]);
+    if (wasEmpty && content) {
+      generateTitle(conversationId, message || attachments.map((a) => a.fileName).join(", "))
+        .catch(console.error);
+    }
+  }
+
+  /**
+   * No reply was produced: drop this request's question so a failed or cancelled turn
+   * doesn't linger in the conversation and leak into later answers. The client puts the
+   * text and attachments back into the input. On regenerate the question already existed,
+   * so it stays (and so does the old reply).
+   */
+  async function discardQuestion() {
+    if (!userMessageId) return;
+    await prisma.message
+      .delete({ where: { id: userMessageId } })
+      .catch((err) => console.error("Failed to remove unanswered message:", err));
+  }
+
   const stream = new ReadableStream({
     async start(controller) {
       let fullContent = "";
       let ttftMs: number | null = null;
       let retries = 0;
       let usageMetadata: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number } | undefined;
-      let status: "success" | "error" = "error";
+      let status: "success" | "error" | "stopped" = "error";
       let errorCode: string | null = null;
 
       // Enqueue/close throw once the client has disconnected; ignore that.
@@ -216,6 +249,8 @@ export async function POST(request: Request) {
         );
 
         for await (const chunk of geminiResponse) {
+          // Stop generating (and paying for tokens) once nobody is listening.
+          if (clientGone) break;
           if (chunk.usageMetadata) usageMetadata = chunk.usageMetadata;
           const text = chunk.text;
           if (text) {
@@ -225,29 +260,19 @@ export async function POST(request: Request) {
           }
         }
 
-        await prisma.$transaction([
-          ...(replaceMessageId
-            ? [prisma.message.deleteMany({ where: { id: replaceMessageId } })]
-            : []),
-          prisma.message.create({
-            data: { conversationId, role: "ASSISTANT", content: fullContent },
-          }),
-        ]);
-
-        await prisma.conversation.update({
-          where: { id: conversationId },
-          data: { updatedAt: new Date() },
-        });
-
-        if (wasEmpty && fullContent) {
-          generateTitle(conversationId, message || attachments.map((a) => a.fileName).join(", "))
-            .catch(console.error);
+        if (clientGone) {
+          // Stopped by the user: keep whatever was generated, like the client does.
+          status = "stopped";
+          if (fullContent) await saveReply(fullContent);
+          else await discardQuestion();
+        } else {
+          await saveReply(fullContent);
+          status = "success";
+          send({ type: "done", conversationId });
         }
-
-        status = "success";
-        send({ type: "done", conversationId });
       } catch (error) {
         console.error("Chat stream error:", error);
+        await discardQuestion();
         const unavailable = isUnavailableError(error);
         const quota = isQuotaError(error);
         // The model's own failure wins; CLIENT_ABORTED only when nothing else explains it.
@@ -255,7 +280,7 @@ export async function POST(request: Request) {
           ? "UNAVAILABLE"
           : quota
             ? "QUOTA_EXCEEDED"
-            : request.signal.aborted
+            : clientGone
               ? "CLIENT_ABORTED"
               : "INTERNAL";
         // Provider error text can expose internals (keys, quotas, model names); details stay in the server log.
@@ -285,6 +310,9 @@ export async function POST(request: Request) {
           })
           .catch((err) => console.error("Failed to record usage metrics:", err));
       }
+    },
+    cancel() {
+      clientGone = true;
     },
   });
 
