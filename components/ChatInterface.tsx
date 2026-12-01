@@ -9,6 +9,7 @@ import { ConversationHeader } from './ConversationHeader';
 import { MessageList } from './MessageList';
 import { ChatInput } from './ChatInput';
 import { cn } from '@/lib/utils';
+import { apiFetch } from '@/lib/apiFetch';
 
 type ConversationWithMessages = Conversation & { messages: Message[] };
 
@@ -43,7 +44,7 @@ export function ChatInterface({ initialConversation }: Props) {
   const handleTitleGenerated = useCallback(
     async (conversationId: string) => {
       try {
-        const res = await fetch(`/api/conversations/${conversationId}`);
+        const res = await apiFetch(`/api/conversations/${conversationId}`);
         if (!res.ok) return;
         const data: ConversationWithMessages = await res.json();
         updateConversationTitle(conversationId, data.title);
@@ -83,7 +84,7 @@ export function ChatInterface({ initialConversation }: Props) {
         return;
       }
       try {
-        const res = await fetch(`/api/conversations/${id}`);
+        const res = await apiFetch(`/api/conversations/${id}`);
         if (!res.ok) return;
         const data: ConversationWithMessages = await res.json();
         setCurrentConversation(data);
@@ -113,7 +114,7 @@ export function ChatInterface({ initialConversation }: Props) {
     setIsSearching(true);
     searchTimerRef.current = setTimeout(async () => {
       try {
-        const res = await fetch(`/api/conversations/search?q=${encodeURIComponent(q)}`);
+        const res = await apiFetch(`/api/conversations/search?q=${encodeURIComponent(q)}`);
         if (res.ok) {
           setSearchResults(await res.json());
         }

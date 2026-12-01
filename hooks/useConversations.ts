@@ -2,6 +2,7 @@
 
 import { useState, useCallback } from 'react';
 import type { Conversation } from '@/lib/types';
+import { apiFetch } from '@/lib/apiFetch';
 
 export function useConversations() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -10,7 +11,7 @@ export function useConversations() {
   const loadConversations = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/conversations');
+      const res = await apiFetch('/api/conversations');
       const data: Conversation[] = await res.json();
       setConversations(data);
     } catch (error) {
@@ -21,7 +22,7 @@ export function useConversations() {
   }, []);
 
   const createConversation = useCallback(async (systemPrompt?: string) => {
-    const res = await fetch('/api/conversations', {
+    const res = await apiFetch('/api/conversations', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ systemPrompt }),
@@ -32,7 +33,7 @@ export function useConversations() {
   }, []);
 
   const deleteConversation = useCallback(async (id: string) => {
-    await fetch(`/api/conversations/${id}`, { method: 'DELETE' });
+    await apiFetch(`/api/conversations/${id}`, { method: 'DELETE' });
     setConversations((prev) => prev.filter((c) => c.id !== id));
   }, []);
 

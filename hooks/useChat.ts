@@ -3,6 +3,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
 import type { Message, AttachmentInput } from '@/lib/types';
 import { createSseParser } from '@/lib/sse';
+import { apiFetch } from '@/lib/apiFetch';
 
 const GENERIC_ERROR = '오류가 발생했습니다. 다시 시도해주세요.';
 
@@ -58,7 +59,7 @@ export function useChat(
     abortRef.current = controller;
     let content = '';
     try {
-      const res = await fetch('/api/chat', {
+      const res = await apiFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ conversationId, ...body }),

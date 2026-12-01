@@ -1,8 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { gemini, GEMINI_MODEL } from "@/lib/google";
 import type { StreamResponse, AttachmentInput } from "@/lib/types";
-import { getServerSession } from "next-auth/next";
-import { authOptions } from "@/lib/auth";
+import { getApiSession } from "@/lib/session";
 import { consumeChatUsage } from "@/lib/rateLimit";
 import {
   classifyChatError,
@@ -29,7 +28,7 @@ function jsonError(error: string, status: number) {
 export async function POST(request: Request) {
   // Latency metrics are measured from here, i.e. as the user experiences them server-side.
   const requestStart = Date.now();
-  const session = await getServerSession(authOptions);
+  const session = await getApiSession();
   if (!session?.user?.id) {
     return new Response(JSON.stringify({ error: "Unauthorized" }), {
       status: 401,

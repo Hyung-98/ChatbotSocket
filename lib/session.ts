@@ -2,9 +2,9 @@ import { getServerSession } from "next-auth/next";
 import { redirect } from "next/navigation";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { CLEAR_SESSION_PATH } from "@/lib/apiFetch";
 
-/** Route that clears a session whose user no longer exists, then sends the browser to /login. */
-export const CLEAR_SESSION_PATH = "/api/session/clear";
+export { CLEAR_SESSION_PATH };
 
 /** Whether the user behind a session still exists (e.g. not removed by a DB reset or guest cleanup). */
 export async function userExists(userId: string): Promise<boolean> {
@@ -25,4 +25,16 @@ export async function requireUserId(): Promise<string> {
   if (!userId) redirect("/login");
   if (!(await userExists(userId))) redirect(CLEAR_SESSION_PATH);
   return userId;
+}
+
+/**
+ * For API routes: the session, or null when there is none or its user no longer exists.
+ * Routes answer null with 401, and the client's apiFetch then signs the browser out
+ * (without this, a deleted user's stale tab hit foreign-key errors creating data).
+ */
+export async function getApiSession() {
+  const session = await getServerSession(authOptions);
+  const userId = session?.user?.id;
+  if (!userId || !(await userExists(userId))) return null;
+  return session;
 }

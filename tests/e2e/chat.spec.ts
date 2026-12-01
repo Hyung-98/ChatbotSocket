@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { Client } from "pg";
 
 // A 1x1 red PNG.
 const RED_PNG = Buffer.from(
@@ -173,5 +174,25 @@ test("sign-in locks an email for a while after 5 wrong passwords", async ({ page
   await passwordInput(page).fill("right-password");
   await submit.click();
   await expect(formAlert(page)).toContainText("로그인 시도가 너무 많습니다");
+  await expect(page).toHaveURL(/\/login/);
+});
+
+test("a signed-in tab whose user was deleted is sent back to sign in", async ({ page }) => {
+  await startGuest(page);
+  const session = await (await page.request.get("/api/auth/session")).json();
+  const db = new Client({
+    connectionString: process.env.E2E_DATABASE_URL ?? "postgresql://postgres:postgres@127.0.0.1:5432/ai_chatbot_e2e",
+  });
+  await db.connect();
+  try {
+    await db.query('DELETE FROM "User" WHERE id = $1', [session.user.id]);
+  } finally {
+    await db.end();
+  }
+
+  // The tab is still open; its next API call gets 401 and the stale cookie is cleared.
+  await send(page, "삭제된 사용자의 질문");
+  await expect(page).toHaveURL(/\/login/);
+  await page.goto("/");
   await expect(page).toHaveURL(/\/login/);
 });

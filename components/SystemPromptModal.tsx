@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
+import { apiFetch } from '@/lib/apiFetch';
 
 interface Props {
   conversationId: string;
@@ -17,7 +18,7 @@ export function SystemPromptModal({ conversationId, currentPrompt, onSave, onClo
   const handleSave = async () => {
     setSaving(true);
     try {
-      await fetch(`/api/conversations/${conversationId}`, {
+      await apiFetch(`/api/conversations/${conversationId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ systemPrompt: value }),
