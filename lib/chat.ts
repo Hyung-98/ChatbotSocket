@@ -63,6 +63,49 @@ export function toParts(text: string, attachments: StoredAttachment[] = []): Gem
   return parts.length > 0 ? parts : [{ text: "" }];
 }
 
+/** At most this many earlier messages are sent to the model with a new question. */
+export const HISTORY_MAX_MESSAGES = 40;
+/**
+ * Rough size budget for those messages, in characters (about 15–30k tokens). Keeps the
+ * cost of one call bounded however long a conversation gets.
+ */
+export const HISTORY_MAX_CHARS = 60_000;
+/** An image costs a fixed few hundred tokens regardless of its file size; count it as this many characters. */
+const IMAGE_CHAR_COST = 1_500;
+
+type HistoryMessage = { role: string; content: string; attachments: StoredAttachment[] };
+
+/** Approximate size of a message as the model sees it, in characters. */
+export function historyCost(message: HistoryMessage): number {
+  let cost = message.content.length;
+  for (const att of message.attachments) {
+    cost += att.mimeType.startsWith("image/") ? IMAGE_CHAR_COST : Math.floor((att.data.length * 3) / 4);
+  }
+  return cost;
+}
+
+/**
+ * The most recent messages that fit both the count and size budgets, oldest first.
+ * The result never starts with an assistant reply whose question was cut off, so the
+ * model always sees whole turns starting with the user.
+ */
+export function trimHistory<T extends HistoryMessage>(
+  messages: T[],
+  maxMessages = HISTORY_MAX_MESSAGES,
+  maxChars = HISTORY_MAX_CHARS,
+): T[] {
+  let start = messages.length;
+  let total = 0;
+  while (start > 0 && messages.length - start < maxMessages) {
+    const cost = historyCost(messages[start - 1]);
+    if (total + cost > maxChars) break;
+    total += cost;
+    start--;
+  }
+  while (start < messages.length && messages[start].role !== "USER") start++;
+  return messages.slice(start);
+}
+
 /** Model overloaded (HTTP 503 UNAVAILABLE). Worth retrying after a short wait. */
 export function isUnavailableError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false;

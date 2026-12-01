@@ -4,6 +4,8 @@ import {
   parseAttachments,
   sendWithRetry,
   toParts,
+  trimHistory,
+  historyCost,
 } from "@/lib/chat";
 import { MAX_TOTAL_SIZE } from "@/lib/attachments";
 
@@ -82,6 +84,47 @@ describe("toParts", () => {
 
   it("never returns an empty part list (Gemini rejects it)", () => {
     expect(toParts("")).toEqual([{ text: "" }]);
+  });
+});
+
+describe("trimHistory", () => {
+  const msg = (role: "USER" | "ASSISTANT", content: string, attachments: { mimeType: string; fileName: string; data: string }[] = []) => ({
+    role,
+    content,
+    attachments,
+  });
+  const turns = (n: number, size = 10) =>
+    Array.from({ length: n }, (_, i) => [msg("USER", `q${i}`.padEnd(size)), msg("ASSISTANT", `a${i}`.padEnd(size))]).flat();
+
+  it("keeps a short conversation whole", () => {
+    const history = turns(3);
+    expect(trimHistory(history)).toEqual(history);
+    expect(trimHistory([])).toEqual([]);
+  });
+
+  it("keeps only the newest messages within the count limit, starting with a question", () => {
+    const history = turns(10); // 20 messages
+    const kept = trimHistory(history, 5, Infinity);
+    // The newest 5 would start with an assistant reply, so that one is dropped too.
+    expect(kept.map((m) => m.content.trim())).toEqual(["q8", "a8", "q9", "a9"]);
+  });
+
+  it("keeps only what fits the size budget", () => {
+    const history = turns(10, 100); // 100 chars each
+    const kept = trimHistory(history, 100, 450);
+    expect(kept.map((m) => m.content.trim())).toEqual(["q8", "a8", "q9", "a9"]);
+    expect(kept.reduce((n, m) => n + historyCost(m), 0)).toBeLessThanOrEqual(450);
+  });
+
+  it("drops everything when the latest message alone is over budget", () => {
+    expect(trimHistory([msg("USER", "x".repeat(50)), msg("ASSISTANT", "y".repeat(500))], 10, 100)).toEqual([]);
+  });
+
+  it("counts images at a flat cost and text files by decoded size", () => {
+    const image = { mimeType: "image/png", fileName: "a.png", data: "A".repeat(4_000_000) };
+    const text = { mimeType: "text/plain", fileName: "a.txt", data: "A".repeat(4_000) };
+    expect(historyCost(msg("USER", "hi", [image]))).toBe(2 + 1_500);
+    expect(historyCost(msg("USER", "hi", [text]))).toBe(2 + 3_000);
   });
 });
 

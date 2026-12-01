@@ -10,6 +10,8 @@ import {
   parseAttachments,
   sendWithRetry,
   toParts,
+  trimHistory,
+  HISTORY_MAX_MESSAGES,
   type StoredAttachment,
 } from "@/lib/chat";
 
@@ -63,14 +65,18 @@ export async function POST(request: Request) {
   const conversation = await prisma.conversation.findUnique({
     where: { id: conversationId, userId: session.user.id },
     include: {
+      // Only the newest messages can reach the model (see trimHistory), so don't load the
+      // rest with their attachments. +2 leaves room for regenerate's reply and question.
       messages: {
-        orderBy: { createdAt: "asc" },
+        orderBy: { createdAt: "desc" },
+        take: HISTORY_MAX_MESSAGES + 2,
         include: { attachments: { orderBy: { createdAt: "asc" } } },
       },
     },
   });
 
   if (!conversation) return jsonError("Conversation not found", 404);
+  conversation.messages.reverse();
 
   // Regenerate mode: re-answer the last user message (with its attachments). A trailing
   // assistant reply is replaced, but only deleted once the new reply has been generated,
@@ -126,8 +132,9 @@ export async function POST(request: Request) {
 
   const wasEmpty = !regenerate && conversation.messages.length === 0;
 
-  // Prior turns, including their attachments, so the model can still see earlier images/files.
-  const geminiHistory = conversation.messages.map((m) => ({
+  // Recent prior turns, including their attachments, so the model can still see earlier
+  // images/files. Older turns are left out to keep each call's input size bounded.
+  const geminiHistory = trimHistory(conversation.messages).map((m) => ({
     role: m.role === "USER" ? "user" : "model",
     parts: toParts(m.content, m.attachments),
   }));
