@@ -1,0 +1,128 @@
+import { expect, test, type Page } from "@playwright/test";
+
+// A 1x1 red PNG.
+const RED_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC",
+  "base64",
+);
+
+async function startGuest(page: Page) {
+  await page.goto("/login");
+  await page.getByRole("button", { name: "가입 없이 게스트로 체험하기" }).click();
+  await expect(page).toHaveURL("/");
+  await expect(input(page)).toBeVisible();
+}
+
+const input = (page: Page) => page.getByPlaceholder("메시지를 입력하세요...");
+const sendButton = (page: Page) => page.getByRole("button", { name: "전송" });
+const stopButton = (page: Page) => page.getByRole("button", { name: "답변 생성 중지" });
+// The chat's error banner. (Next.js's route announcer is also role="alert", so filter by text.)
+const errorBanner = (page: Page) => page.getByRole("alert").filter({ hasText: "다시 시도해주세요" });
+
+/** Text shown in the conversation, ignoring the input box (React mirrors a textarea's value into its text). */
+const shown = (page: Page, text: string | RegExp) => page.getByText(text).and(page.locator(":not(textarea)"));
+
+async function send(page: Page, text: string) {
+  await input(page).fill(text);
+  await sendButton(page).click();
+}
+
+test("signed-out visitors are sent to the login page", async ({ page }) => {
+  await page.goto("/stats");
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByRole("button", { name: "가입 없이 게스트로 체험하기" })).toBeVisible();
+});
+
+test("a guest can chat: streamed reply, generated title, saved history", async ({ page }) => {
+  await startGuest(page);
+  await send(page, "안녕하세요");
+
+  await expect(page.getByText("Echo: 안녕하세요")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "테스트 대화" })).toBeVisible();
+
+  await page.reload();
+  await expect(page.getByText("Echo: 안녕하세요")).toBeVisible();
+});
+
+test("a failed send removes the question and puts it back in the input", async ({ page }) => {
+  await startGuest(page);
+  await send(page, "[e2e:503] 실패할 질문");
+
+  // Three attempts with backoff, then the "busy" message.
+  await expect(errorBanner(page)).toContainText("서비스가 일시적으로 혼잡합니다", { timeout: 20_000 });
+  await expect(input(page)).toHaveValue("[e2e:503] 실패할 질문");
+  await expect(shown(page, "[e2e:503] 실패할 질문")).toHaveCount(0);
+
+  // Not left behind on the server either.
+  await page.reload();
+  await expect(shown(page, "[e2e:503] 실패할 질문")).toHaveCount(0);
+});
+
+test("a failed send also restores the attachment", async ({ page }) => {
+  await startGuest(page);
+  await page.locator('input[type="file"]').setInputFiles({ name: "red.png", mimeType: "image/png", buffer: RED_PNG });
+  await expect(page.getByAltText("red.png")).toBeVisible();
+
+  await send(page, "[e2e:503] 이미지 질문");
+  await expect(errorBanner(page)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByAltText("red.png")).toHaveCount(1); // back in the input preview
+  await expect(input(page)).toHaveValue("[e2e:503] 이미지 질문");
+});
+
+test("unsupported attachments are rejected in the browser", async ({ page }) => {
+  await startGuest(page);
+  // alert() blocks the page, so dismiss it as soon as it opens (setInputFiles waits on it).
+  let message = "";
+  page.once("dialog", (dialog) => {
+    message = dialog.message();
+    void dialog.dismiss();
+  });
+  await page.locator('input[type="file"]').setInputFiles({ name: "doc.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF") });
+  await expect.poll(() => message).toContain("doc.pdf");
+  await expect(page.getByText("doc.pdf")).toHaveCount(0);
+});
+
+test("stop keeps the partial reply, and the server saves it", async ({ page }) => {
+  await startGuest(page);
+  await send(page, "[e2e:slow] 길게 설명해줘");
+
+  await expect(page.getByText(/문장 3\./)).toBeVisible();
+  await stopButton(page).click();
+  await expect(sendButton(page)).toBeVisible();
+  await expect(page.getByText(/문장 1\./)).toBeVisible();
+  await expect(page.getByText(/문장 60\./)).toHaveCount(0);
+  await expect(errorBanner(page)).toHaveCount(0);
+
+  // The server saves the partial reply when it notices the disconnect (on its next chunk).
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByText(/문장 1\./)).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
+  await expect(page.getByText(/문장 60\./)).toHaveCount(0);
+});
+
+test("regenerate replaces the reply instead of adding one", async ({ page }) => {
+  await startGuest(page);
+  await send(page, "재생성 테스트");
+  await expect(page.getByText("Echo: 재생성 테스트")).toBeVisible();
+
+  await page.getByRole("button", { name: "재생성" }).click();
+  await expect(sendButton(page)).toBeVisible();
+  await expect(page.getByText("Echo: 재생성 테스트")).toHaveCount(1);
+
+  await page.reload();
+  await expect(page.getByText("Echo: 재생성 테스트")).toHaveCount(1);
+});
+
+test("the dashboard lists the calls just made", async ({ page }) => {
+  await startGuest(page);
+  await send(page, "대시보드 확인");
+  await expect(page.getByText("Echo: 대시보드 확인")).toBeVisible();
+
+  await page.getByRole("button", { name: "사용자 메뉴" }).click();
+  await page.getByRole("link", { name: "운영 대시보드" }).click();
+  await expect(page).toHaveURL("/stats");
+  await expect(page.getByRole("heading", { name: "운영 대시보드" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "최근 호출" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "메시지" }).first()).toBeVisible();
+});

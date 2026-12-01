@@ -8,6 +8,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 npm run dev          # Start Next.js dev server on port 3100
 npm run build        # Production build
 npm run lint         # ESLint
+npm test             # Unit tests (Vitest, tests/unit)
+npm run test:e2e     # E2E tests (Playwright, tests/e2e) — needs local Postgres
 
 npm run db:generate  # Regenerate Prisma client after schema changes
 npm run db:push      # Apply schema to DB without migration history
@@ -19,6 +21,12 @@ npm run db:studio    # Open Prisma Studio GUI
 Schema changes must ship with a migration in `prisma/migrations/` (production runs `prisma migrate deploy`); don't rely on `db:push`.
 
 > **Windows note:** `localhost` resolves to IPv6 (`::1`) on this machine but Postgres listens on IPv4. Always use `127.0.0.1` in `DATABASE_URL` (e.g. `postgresql://postgres:postgres@127.0.0.1:5432/ai_chatbot`).
+
+## Testing
+
+- **Unit** (`tests/unit`, Vitest): pure logic lives in [lib/chat.ts](lib/chat.ts) (validation, Gemini parts, error classification, retry) and [lib/sse.ts](lib/sse.ts) (SSE parser used by `useChat`) so it can be tested without Next. Modules that read env at import (`rateLimit`, `authCookies`) are re-imported per test with `vi.resetModules()` + `vi.stubEnv()`; Prisma is mocked with `vi.mock("@/lib/prisma")` (use `vi.hoisted` for the mock object when importing statically).
+- **E2E** (`tests/e2e`, Playwright): [playwright.config.ts](playwright.config.ts) builds into `.next-e2e` (`NEXT_DIST_DIR`) and serves on port 3200, so it doesn't disturb `npm run dev`. Gemini is replaced by [tests/e2e/mock-gemini.mjs](tests/e2e/mock-gemini.mjs) via `GEMINI_BASE_URL`; markers in the message pick its behaviour (`[e2e:503]`, `[e2e:slow]`, otherwise `Echo: <text>`). Global setup creates `ai_chatbot_e2e` if missing and runs `prisma migrate deploy` — never `migrate reset`. Each test signs in as a fresh guest, so no cleanup is needed.
+- Next.js's route announcer is also `role="alert"`: target the chat error banner by text, not just role. `getByText` also matches a controlled `<textarea>`'s value; exclude it when asserting on messages.
 
 ## Architecture
 

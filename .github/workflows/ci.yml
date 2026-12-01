@@ -14,10 +14,10 @@ env:
 
 jobs:
   # ============================================================
-  # Job 1: Lint
+  # Job 1: Lint, type-check, unit tests
   # ============================================================
   lint:
-    name: Lint
+    name: Lint, Type Check & Unit Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -49,13 +49,81 @@ jobs:
           DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
         run: npm run lint
 
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Unit tests (Vitest)
+        run: npm test
+
   # ============================================================
-  # Job 2: Build Docker image and push to ghcr.io
+  # Job 2: End-to-end tests (Playwright)
+  # A production build runs against a mock Gemini API (no API key, no cost)
+  # and a throwaway Postgres service.
+  # ============================================================
+  e2e:
+    name: E2E Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      E2E_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/ai_chatbot_e2e
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+        run: npm run db:generate
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E tests
+        run: npm run test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
+  # ============================================================
+  # Job 3: Build Docker image and push to ghcr.io
   # ============================================================
   build-and-push:
     name: Build and Push Docker Image
     runs-on: ubuntu-latest
-    needs: lint
+    needs: [lint, e2e]
     permissions:
       contents: read
       packages: write # Required to push to ghcr.io

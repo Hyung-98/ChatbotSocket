@@ -1,5 +1,7 @@
 # AI Assistant Chatbot
 
+[![CI](https://github.com/Hyung-98/ChatbotSocket/actions/workflows/ci.yml/badge.svg)](https://github.com/Hyung-98/ChatbotSocket/actions/workflows/ci.yml)
+
 Google Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니다. 스트리밍 응답, 멀티모달 첨부, 대화 관리, 인증과 사용량 제한까지 갖춘 풀스택 Next.js 앱입니다.
 
 **데모:** _Vercel 배포 후 URL 추가 예정_ — 로그인 화면의 **"가입 없이 게스트로 체험하기"** 로 바로 사용해 볼 수 있습니다. 데모 비용 보호를 위해 게스트는 10회, 가입 계정은 24시간 30회로 사용량이 제한됩니다.
@@ -14,7 +16,8 @@ Google Gemini API를 활용한 AI 개인 비서 챗봇 애플리케이션입니�
 | Database | PostgreSQL + Prisma 7 ORM (`@prisma/adapter-pg`) |
 | 실시간 스트리밍 | Server-Sent Events (SSE) |
 | 인프라 | Vercel, Neon PostgreSQL (Docker 이미지도 제공) |
-| CI/CD | GitHub Actions (lint → Docker build → ghcr.io), Vercel GitHub 연동 자동 배포 |
+| 테스트 | Vitest (단위), Playwright (E2E, Gemini 목 서버) |
+| CI/CD | GitHub Actions (lint·타입 검사·단위 테스트 → E2E → Docker build → ghcr.io), Vercel GitHub 연동 자동 배포 |
 
 ## 주요 기능
 
@@ -186,11 +189,28 @@ npm run db:generate  # Prisma 클라이언트 재생성
 npm run db:studio    # Prisma Studio GUI 실행
 ```
 
+## 테스트
+
+```bash
+npm test             # 단위 테스트 (Vitest)
+npm run test:e2e     # E2E 테스트 (Playwright) — 로컬 Postgres 필요
+```
+
+**단위 테스트** (`tests/unit`, 44개): 첨부 검증(디코딩한 실제 크기 기준), Gemini 메시지 변환, 오류 분류(503·429·연결 끊김, 내부 오류 문구 비노출), 503 재시도·백오프, SSE 파싱(청크 분할·멀티바이트), 사용량 제한(사용자·게스트·전체, 24시간 창), 게스트 계정 생성·정리, 세션 쿠키 이름 규칙(Vercel 리다이렉트 반복 회귀 방지), 대시보드 시간 표기(KST).
+
+**E2E 테스트** (`tests/e2e`, 8개): 프로덕션 빌드를 실제 브라우저로 검증합니다. Gemini 대신 로컬 목 서버(`tests/e2e/mock-gemini.mjs`)를 써서 API 키와 비용 없이, 503 과부하나 느린 스트리밍도 재현합니다.
+- 비로그인 접근 차단, 게스트 채팅(스트리밍·제목 생성·저장)
+- 전송 실패 시 질문 제거와 입력창 복원(텍스트·첨부), 지원하지 않는 첨부 거부
+- 중지 버튼(일부 답변 유지·서버 저장), 재생성 시 답변 교체, 대시보드 기록
+
+E2E는 `ai_chatbot_e2e` 데이터베이스를 사용합니다(없으면 생성 후 마이그레이션 적용, 기존 데이터는 지우지 않음). 다른 DB를 쓰려면 `E2E_DATABASE_URL`을 지정하세요. 이름이 `_e2e` 또는 `_test`로 끝나야 합니다.
+
 ## CI/CD 파이프라인
 
 ```
 push to main
-  ├─ GitHub Actions: Lint → Docker 이미지 빌드 → ghcr.io 푸시
+  ├─ GitHub Actions: Lint·타입 검사·단위 테스트 ┐
+  │                  E2E (Postgres 서비스 + Gemini 목) ┴→ Docker 이미지 빌드 → ghcr.io 푸시
   └─ Vercel: npm run vercel-build (prisma generate → migrate deploy → next build) → 프로덕션 배포
 ```
 

@@ -4,7 +4,11 @@ if (!process.env.GEMINI_API_KEY) {
   throw new Error("Missing GEMINI_API_KEY environment variable");
 }
 
-export const gemini = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+export const gemini = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  // Lets end-to-end tests point the app at a local mock of the Gemini API (tests/e2e/mock-gemini.mjs).
+  ...(process.env.GEMINI_BASE_URL ? { httpOptions: { baseUrl: process.env.GEMINI_BASE_URL } } : {}),
+});
 
 /**
  * Model used for chat replies and title generation. Defaults to a stable Flash-Lite
